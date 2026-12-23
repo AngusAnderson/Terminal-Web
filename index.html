@@ -130,7 +130,7 @@
 		background:#d4faf6;
 		box-shadow:0 0 0 1px rgba(0,0,0,0.4) inset;
 	}
-	#tint{
+	#tint,#title{
 		flex:1 1 auto;
 		min-width:0;
 		width:100%;
@@ -144,6 +144,7 @@
 		letter-spacing:0.06em;
 		padding:0;
 	}
+
 	@media (max-width:560px){
 		.hex-row{height:38px}
 	}
@@ -199,6 +200,12 @@
 		<input id="density" type="range" min="5" max="100" value="62" />
 	</label>
 	<label class="control">
+		<span class="control-row">Title</span>
+		<span class="hex-row">
+			<input id="title" type="text" value="BEAM ME UP" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Title text shown after the animation" />
+		</span>
+	</label>
+	<label class="control">
 		<span class="control-row">Tint</span>
 		<span class="hex-row">
 			<span class="swatch" id="swatch" aria-hidden="true"></span>
@@ -224,6 +231,7 @@ const metaEl = document.getElementById('meta');
 const speedOut = document.getElementById('speed-out');
 const widthOut = document.getElementById('width-out');
 const densityOut = document.getElementById('density-out');
+const titleEl = document.getElementById('title');
 const tintEl = document.getElementById('tint');
 const swatchEl = document.getElementById('swatch');
 
@@ -255,6 +263,8 @@ const RING_FADE_START = 1.45;
 const TRANSITION = 1.0;
 const ZOOM_START = 0.6;
 const ZOOM_END = 0.84;
+const TITLE_START = 3.0;
+const TITLE_FADE = 0.7;
 
 const FIGURES = [
 	[
@@ -293,6 +303,8 @@ const state = {
 	speed: 1,
 	hue: 174,
 	sat: 1,
+	title: 'BEAM ME UP',
+	titleY: 0,
 	ringWidth: 0.045,
 	density: 0.62,
 	paused: false,
@@ -322,6 +334,7 @@ let fieldAtlas = null;
 let markAtlas = null;
 let beamAtlas = null;
 let peopleAtlas = null;
+let title = null;
 let frameGain = 1;
 let frameFlick = 0;
 
@@ -509,6 +522,7 @@ function resize() {
 	state.sceneMidY = availH * 0.5;
 	state.sceneY = availH * 0.5 - SCENE_MID * sceneS * ZOOM_END;
 	state.fieldInner = (sceneS * 1.04) / maxR;
+	state.titleY = narrow ? availH * 0.5 : h * 0.5;
 
 	const streak = new Float32Array(state.cols);
 	for (let x = 0; x < state.cols; x++) streak[x] = 0.66 + 0.62 * hash(x * 7 + 3, 91);
@@ -541,6 +555,7 @@ function resize() {
 
 	cells = { n, r, ang, tex, wm, px, py, maxR, cx, cy };
 	buildAtlases();
+	buildTitle();
 	metaEl.textContent = state.cols + ' × ' + state.rows + ' characters';
 }
 
@@ -548,11 +563,13 @@ const RING_COUNT = 8;
 const RING_SPAN = 1.15;
 const RING_GAP = RING_SPAN / RING_COUNT;
 
-function blit(i, b, at) {
+function blit(i, b, at, from, count) {
 	const gate = Math.min(0.95, Math.pow(b, 1.2) * frameGain);
 	if (hash(i, frameFlick * 31 + 5) > gate) return;
 	const level = Math.min(LEVELS - 1, Math.floor(Math.pow(b, 1.15) * LEVELS));
-	const ci = Math.floor(hash(i, frameFlick + 977) * at.maxChars) % at.maxChars;
+	let ci;
+	if (count) ci = (from || 0) + Math.floor(hash(i, frameFlick + 977) * count) % count;
+	else ci = Math.floor(hash(i, frameFlick + 977) * at.maxChars) % at.maxChars;
 	ctx.drawImage(at.sheet, ci * at.cw, level * at.ch, at.cw, at.ch, cells.px[i] - 1, cells.py[i] - 1, at.cw, at.ch);
 }
 
@@ -762,6 +779,146 @@ function drawScene() {
 	drawPeople(a, beamP, S);
 }
 
+function buildTitle() {
+	title = null;
+	const text = state.title.trim();
+	if (!text) return;
+
+	const fam = '"JetBrains Mono", ui-monospace, monospace';
+	const maxW = state.w <= 560 ? state.w * 0.9 : Math.max(state.w * 0.3, Math.min(state.w * 0.62, state.w - 560));
+	const maxH = Math.min(state.h * 0.22, 210);
+	const stretch = 1.12;
+	const tmp = document.createElement('canvas');
+	const tctx = tmp.getContext('2d');
+
+	let lines = [text];
+	if (text.length * 9 > Math.floor(maxW / state.cellW) && text.length > 2) {
+		const words = text.split(/\s+/).filter(Boolean);
+		if (words.length > 1) {
+			let cut = 1;
+			let best = Infinity;
+			for (let k = 1; k < words.length; k++) {
+				const d = Math.abs(words.slice(0, k).join(' ').length - words.slice(k).join(' ').length);
+				if (d < best) {
+					best = d;
+					cut = k;
+				}
+			}
+			lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+		} else {
+			const mid = Math.ceil(text.length / 2);
+			lines = [text.slice(0, mid), text.slice(mid)];
+		}
+	}
+
+	tctx.font = '700 100px ' + fam;
+	let w0 = 1;
+	let lh = 90;
+	for (let k = 0; k < lines.length; k++) {
+		const m = tctx.measureText(lines[k]);
+		if (m.width > w0) w0 = m.width;
+		const hh = (m.actualBoundingBoxAscent || 72) + (m.actualBoundingBoxDescent || 22);
+		if (hh > lh) lh = hh;
+	}
+	const n = lines.length;
+	const h0 = lh * (1 + 1.16 * (n - 1));
+	const size = Math.max(11, Math.min(maxW / w0, maxH / (h0 * stretch)) * 100);
+
+	tctx.font = '700 ' + size + 'px ' + fam;
+	let aw = 1;
+	let asc = 0;
+	let desc = 0;
+	for (let k = 0; k < lines.length; k++) {
+		const m = tctx.measureText(lines[k]);
+		if (m.width > aw) aw = m.width;
+		if (m.actualBoundingBoxAscent > asc) asc = m.actualBoundingBoxAscent;
+		const dd = m.actualBoundingBoxDescent || 0;
+		if (dd > desc) desc = dd;
+	}
+	const lineStep = (asc + desc) * 1.16;
+	const tw = Math.ceil(aw) + 6;
+	const th = Math.ceil((asc + desc + lineStep * (n - 1)) * stretch) + 6;
+
+	tmp.width = tw;
+	tmp.height = th;
+	tctx.setTransform(1, 0, 0, stretch, 0, 0);
+	tctx.font = '700 ' + size + 'px ' + fam;
+	tctx.textAlign = 'center';
+	tctx.textBaseline = 'alphabetic';
+	tctx.fillStyle = '#fff';
+	for (let k = 0; k < lines.length; k++) tctx.fillText(lines[k], tw * 0.5, 3 / stretch + asc + k * lineStep);
+	const data = tctx.getImageData(0, 0, tw, th).data;
+
+	const originX = state.w * 0.5 - tw * 0.5;
+	const originY = state.titleY - th * 0.5;
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+
+	let x0 = Math.floor(originX / cellW);
+	let x1 = Math.ceil((originX + tw) / cellW);
+	let y0 = Math.floor(originY / cellH);
+	let y1 = Math.ceil((originY + th) / cellH);
+	if (x0 < 1) x0 = 1;
+	if (y0 < 1) y0 = 1;
+	if (x1 > state.cols - 2) x1 = state.cols - 2;
+	if (y1 > state.rows - 2) y1 = state.rows - 2;
+	if (x1 < x0 || y1 < y0) return;
+
+	const cw = x1 - x0 + 1;
+	const rh = y1 - y0 + 1;
+	const cover = new Float32Array(cw * rh);
+
+	for (let y = y0; y <= y1; y++) {
+		const sy = Math.max(0, Math.floor(y * cellH - originY));
+		const ey = Math.min(th - 1, Math.floor((y + 1) * cellH - originY));
+		if (ey < sy) continue;
+		const stepY = Math.max(1, Math.round((ey - sy + 1) / 3));
+		for (let x = x0; x <= x1; x++) {
+			const sx = Math.max(0, Math.floor(x * cellW - originX));
+			const ex = Math.min(tw - 1, Math.floor((x + 1) * cellW - originX));
+			if (ex < sx) continue;
+			const stepX = Math.max(1, Math.round((ex - sx + 1) / 2));
+			let sum = 0;
+			let n = 0;
+			for (let py = sy; py <= ey; py += stepY) {
+				for (let px = sx; px <= ex; px += stepX) {
+					sum += data[(py * tw + px) * 4 + 3];
+					n++;
+				}
+			}
+			if (n) cover[(y - y0) * cw + (x - x0)] = sum / (n * 255);
+		}
+	}
+
+	title = { x0, y0, cw, rh, cover };
+}
+
+function titleFade() {
+	if (state.t < TITLE_START) return 0;
+	return clamp01((state.t - TITLE_START) / TITLE_FADE);
+}
+
+function drawTitle() {
+	if (!title) return;
+	const fade = titleFade();
+	if (fade <= 0.02) return;
+
+	const { x0, y0, cw, rh, cover } = title;
+	const cols = state.cols;
+	const at = markAtlas;
+	const level = LEVELS - 1;
+	const gate = Math.min(1, fade * 1.2);
+	for (let r = 0; r < rh; r++) {
+		const rowBase = (y0 + r) * cols + x0;
+		for (let c = 0; c < cw; c++) {
+			if (cover[r * cw + c] < 0.34) continue;
+			const i = rowBase + c;
+			if (hash(i, 613) > gate) continue;
+			ctx.drawImage(at.sheet, at.cw, level * at.ch, at.cw, at.ch, (x0 + c) * state.cellW, (y0 + r) * state.cellH, state.cellW + 0.4, state.cellH);
+		}
+	}
+}
+
 function drawFrame() {
 	const dpr = state.dpr;
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -776,6 +933,7 @@ function drawFrame() {
 
 	drawRings();
 	drawScene();
+	drawTitle();
 }
 
 let last = performance.now();
@@ -808,6 +966,11 @@ function syncTint() {
 	tintEl.value = c;
 	swatchEl.style.background = c;
 }
+
+titleEl.addEventListener('input', () => {
+	state.title = titleEl.value;
+	buildTitle();
+});
 
 tintEl.addEventListener('input', () => {
 	const hs = hueSatFromHex(tintEl.value);
