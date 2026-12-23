@@ -111,6 +111,42 @@
 		outline-offset:4px;
 		border-radius:4px;
 	}
+	.hex-row{
+		display:flex;
+		align-items:center;
+		gap:9px;
+		height:34px;
+		padding:0 10px;
+		border:1px solid var(--line);
+		border-radius:6px;
+		background:rgba(0,0,0,0.22);
+	}
+	.hex-row:focus-within{border-color:rgba(230,233,233,0.34)}
+	.swatch{
+		width:13px;
+		height:13px;
+		flex:0 0 auto;
+		border-radius:3px;
+		background:#d4faf6;
+		box-shadow:0 0 0 1px rgba(0,0,0,0.4) inset;
+	}
+	#tint{
+		flex:1 1 auto;
+		min-width:0;
+		width:100%;
+		height:100%;
+		border:none;
+		outline:none;
+		background:transparent;
+		color:var(--ink);
+		font-family:var(--font-mono);
+		font-size:12px;
+		letter-spacing:0.06em;
+		padding:0;
+	}
+	@media (max-width:560px){
+		.hex-row{height:38px}
+	}
 	button{
 		font-family:var(--font-mono);
 		font-size:11px;
@@ -162,6 +198,13 @@
 		<span class="control-row">Density <output id="density-out">0.62</output></span>
 		<input id="density" type="range" min="5" max="100" value="62" />
 	</label>
+	<label class="control">
+		<span class="control-row">Tint</span>
+		<span class="hex-row">
+			<span class="swatch" id="swatch" aria-hidden="true"></span>
+			<input id="tint" type="text" value="" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Tint colour as a hex value" />
+		</span>
+	</label>
 	<div class="buttons">
 		<button id="toggle" type="button" aria-pressed="false">Pause</button>
 		<button id="replay" type="button">Replay</button>
@@ -181,6 +224,8 @@ const metaEl = document.getElementById('meta');
 const speedOut = document.getElementById('speed-out');
 const widthOut = document.getElementById('width-out');
 const densityOut = document.getElementById('density-out');
+const tintEl = document.getElementById('tint');
+const swatchEl = document.getElementById('swatch');
 
 const BG = '#1a1a1a';
 const TARGET_CELLS = 38000;
@@ -193,14 +238,7 @@ const RAMP = [
 	['#', '[', ']', '{', '}', '+', '*', '|', '=', 'Y'],
 	['#', '%', '@', '*', '&', '|', '[', ']', 'W', 'M']
 ];
-const TEAL_DIM = [38, 58, 60];
-const TEAL_HOT = [166, 190, 190];
-const SAUCER_DIM = [42, 104, 106];
-const SAUCER_HOT = [212, 250, 246];
-const BEAM_DIM = [26, 68, 88];
-const BEAM_HOT = [142, 214, 234];
-const FIG_DIM = [92, 82, 58];
-const FIG_HOT = [246, 231, 198];
+
 
 const DISC_UP = 0.323;
 const DISC_DOWN = 0.202;
@@ -216,6 +254,7 @@ const INTRO_END = 2.0;
 const RING_FADE_START = 1.45;
 const TRANSITION = 1.0;
 const ZOOM_START = 0.6;
+const ZOOM_END = 0.84;
 
 const FIGURES = [
 	[
@@ -245,15 +284,15 @@ const FIGURES = [
 ];
 
 const PEOPLE = [
-	{ u: 0.02, v: 1.46, mask: 0, phase: 0.4 },
-	{ u: -0.36, v: 2.02, mask: 1, phase: 1.9 },
-	{ u: 0.24, v: 2.16, mask: 0, phase: 3.3 },
-	{ u: -0.44, v: 2.7, mask: 0, phase: 4.8 },
-	{ u: 0.4, v: 2.6, mask: 1, phase: 6.1 }
+	{ u: -0.14, v: 1.55, mask: 0, phase: 0.4 },
+	{ u: 0.3, v: 2.15, mask: 1, phase: 2.6 },
+	{ u: -0.34, v: 2.75, mask: 0, phase: 4.9 }
 ];
 
 const state = {
 	speed: 1,
+	hue: 174,
+	sat: 1,
 	ringWidth: 0.045,
 	density: 0.62,
 	paused: false,
@@ -350,6 +389,92 @@ function buildAtlas(dim, hot) {
 	return { sheet, cw, ch, maxChars };
 }
 
+function hslToRgb(h, s, l) {
+	const hh = (((h % 360) + 360) % 360) / 60;
+	const c = (1 - Math.abs(2 * l - 1)) * s;
+	const x = c * (1 - Math.abs((hh % 2) - 1));
+	const m = l - c / 2;
+	let r = 0;
+	let g = 0;
+	let b = 0;
+	if (hh < 1) {
+		r = c;
+		g = x;
+	} else if (hh < 2) {
+		r = x;
+		g = c;
+	} else if (hh < 3) {
+		g = c;
+		b = x;
+	} else if (hh < 4) {
+		g = x;
+		b = c;
+	} else if (hh < 5) {
+		r = x;
+		b = c;
+	} else {
+		r = c;
+		b = x;
+	}
+	return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+function rgbToHex(c) {
+	let out = '#';
+	for (let k = 0; k < 3; k++) {
+		const v = Math.max(0, Math.min(255, Math.round(c[k])));
+		out += v.toString(16).padStart(2, '0');
+	}
+	return out;
+}
+
+function palettesFor(hue, sat) {
+	return {
+		field: [hslToRgb(hue + 10, 0.22 * sat, 0.19), hslToRgb(hue + 10, 0.16 * sat, 0.7)],
+		saucer: [hslToRgb(hue, 0.43 * sat, 0.29), hslToRgb(hue, 0.79 * sat, 0.91)],
+		beam: [hslToRgb(hue + 22, 0.54 * sat, 0.22), hslToRgb(hue + 22, 0.69 * sat, 0.74)],
+		fig: [hslToRgb(hue - 132, 0.23 * sat, 0.29), hslToRgb(hue - 132, 0.73 * sat, 0.87)]
+	};
+}
+
+function normaliseHex(value) {
+	let hex = value.trim().replace(/^#/, '');
+	if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+	if (!/^[0-9a-f]{6}$/i.test(hex)) return null;
+	return '#' + hex.toLowerCase();
+}
+
+function hueSatFromHex(value) {
+	const hex = normaliseHex(value);
+	if (!hex) return null;
+
+	const r = parseInt(hex.slice(1, 3), 16) / 255;
+	const g = parseInt(hex.slice(3, 5), 16) / 255;
+	const b = parseInt(hex.slice(5, 7), 16) / 255;
+	const max = Math.max(r, g, b);
+	const min = Math.min(r, g, b);
+	const d = max - min;
+	const l = (max + min) / 2;
+
+	if (d < 0.02) return { hue: state.hue, sat: 0 };
+
+	let h;
+	if (max === r) h = 60 * ((((g - b) / d) + 6) % 6);
+	else if (max === g) h = 60 * ((b - r) / d + 2);
+	else h = 60 * ((r - g) / d + 4);
+
+	const sat = d / (1 - Math.abs(2 * l - 1));
+	return { hue: (h + 360) % 360, sat: clamp01(sat / 0.6) };
+}
+
+function buildAtlases() {
+	const pal = palettesFor(state.hue, state.sat);
+	fieldAtlas = buildAtlas(pal.field[0], pal.field[1]);
+	markAtlas = buildAtlas(pal.saucer[0], pal.saucer[1]);
+	beamAtlas = buildAtlas(pal.beam[0], pal.beam[1]);
+	peopleAtlas = buildAtlas(pal.fig[0], pal.fig[1]);
+}
+
 function resize() {
 	const dpr = Math.min(2, window.devicePixelRatio || 1);
 	const w = window.innerWidth;
@@ -376,13 +501,13 @@ function resize() {
 	const maxR = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
 
 	const narrow = w <= 560;
-	const reserve = narrow ? Math.min(330, h * 0.4) : 0;
+	const reserve = narrow ? Math.min(384, h * 0.46) : 0;
 	const availH = h - reserve;
 	const sceneS = Math.min(availH * 0.213, w * 0.31);
 	state.sceneS = sceneS;
 	state.sceneX = w * 0.5;
 	state.sceneMidY = availH * 0.5;
-	state.sceneY = availH * 0.5 - SCENE_MID * sceneS;
+	state.sceneY = availH * 0.5 - SCENE_MID * sceneS * ZOOM_END;
 	state.fieldInner = (sceneS * 1.04) / maxR;
 
 	const streak = new Float32Array(state.cols);
@@ -415,10 +540,7 @@ function resize() {
 	}
 
 	cells = { n, r, ang, tex, wm, px, py, maxR, cx, cy };
-	fieldAtlas = buildAtlas(TEAL_DIM, TEAL_HOT);
-	markAtlas = buildAtlas(SAUCER_DIM, SAUCER_HOT);
-	beamAtlas = buildAtlas(BEAM_DIM, BEAM_HOT);
-	peopleAtlas = buildAtlas(FIG_DIM, FIG_HOT);
+	buildAtlases();
 	metaEl.textContent = state.cols + ' × ' + state.rows + ' characters';
 }
 
@@ -437,7 +559,7 @@ function blit(i, b, at) {
 function sceneZoom() {
 	const target = state.phase === 'hover' ? Math.min(1, state.hoverT / TRANSITION) : 0;
 	const e = target * target * (3 - 2 * target);
-	return ZOOM_START + (1 - ZOOM_START) * e;
+	return ZOOM_START + (ZOOM_END - ZOOM_START) * e;
 }
 
 function ringFade() {
@@ -681,6 +803,32 @@ function syncOutputs() {
 	densityOut.textContent = state.density.toFixed(2);
 }
 
+function syncTint() {
+	const c = rgbToHex(hslToRgb(state.hue, 0.6 * state.sat, 0.62));
+	tintEl.value = c;
+	swatchEl.style.background = c;
+}
+
+tintEl.addEventListener('input', () => {
+	const hs = hueSatFromHex(tintEl.value);
+	if (!hs) return;
+	state.hue = hs.hue;
+	state.sat = hs.sat;
+	buildAtlases();
+	swatchEl.style.background = normaliseHex(tintEl.value);
+});
+
+tintEl.addEventListener('blur', () => {
+	const hs = hueSatFromHex(tintEl.value);
+	if (!hs) {
+		syncTint();
+		return;
+	}
+	state.hue = hs.hue;
+	state.sat = hs.sat;
+	tintEl.value = normaliseHex(tintEl.value);
+});
+
 speedEl.addEventListener('input', () => {
 	state.speed = Number(speedEl.value) / 100;
 	syncOutputs();
@@ -730,6 +878,7 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').match
 document.fonts.ready.then(() => {
 	resize();
 	syncOutputs();
+	syncTint();
 	if (reduceMotion) {
 		state.phase = 'hover';
 		state.hoverT = TRANSITION;
