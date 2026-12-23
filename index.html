@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Character Ripple</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
+<style>
+	:root{
+		--bg:#1a1a1a;
+		--ink:#e6e9e9;
+		--muted:#8b9291;
+		--line:rgba(230,233,233,0.14);
+		--accent:#8fe6e0;
+		--font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+	}
+	*{box-sizing:border-box}
+	html,body{height:100%}
+	body{
+		margin:0;
+		background:var(--bg);
+		color:var(--ink);
+		font-family:var(--font-mono);
+		font-size:14px;
+		overflow:hidden;
+		-webkit-font-smoothing:antialiased;
+	}
+	#field{
+		display:block;
+		width:100vw;
+		height:100vh;
+	}
+	.panel{
+		position:fixed;
+		left:clamp(16px,3vw,32px);
+		bottom:clamp(16px,3vw,32px);
+		width:236px;
+		padding:14px 16px 16px;
+		background:rgba(26,26,26,0.74);
+		border:1px solid var(--line);
+		border-radius:10px;
+		backdrop-filter:blur(10px);
+		-webkit-backdrop-filter:blur(10px);
+	}
+	.panel-title{
+		font-size:11px;
+		letter-spacing:0.14em;
+		text-transform:uppercase;
+		color:var(--muted);
+		margin:0 0 12px;
+	}
+	.control{
+		display:block;
+		margin-bottom:12px;
+	}
+	.control:last-of-type{margin-bottom:14px}
+	.control-row{
+		display:flex;
+		justify-content:space-between;
+		align-items:baseline;
+		gap:8px;
+		margin-bottom:6px;
+		font-size:12px;
+		color:var(--muted);
+	}
+	.control-row output{
+		color:var(--ink);
+		font-variant-numeric:tabular-nums;
+		font-size:11px;
+	}
+	input[type=range]{
+		-webkit-appearance:none;
+		appearance:none;
+		width:100%;
+		height:30px;
+		margin:0;
+		background:transparent;
+		cursor:pointer;
+	}
+	input[type=range]::-webkit-slider-runnable-track{
+		height:2px;
+		background:rgba(230,233,233,0.18);
+		border-radius:2px;
+	}
+	input[type=range]::-moz-range-track{
+		height:2px;
+		background:rgba(230,233,233,0.18);
+		border-radius:2px;
+	}
+	input[type=range]::-webkit-slider-thumb{
+		-webkit-appearance:none;
+		appearance:none;
+		width:12px;
+		height:12px;
+		margin-top:-5px;
+		border-radius:50%;
+		background:var(--accent);
+		border:none;
+	}
+	input[type=range]::-moz-range-thumb{
+		width:12px;
+		height:12px;
+		border-radius:50%;
+		background:var(--accent);
+		border:none;
+	}
+	input[type=range]:focus-visible{
+		outline:2px solid var(--accent);
+		outline-offset:4px;
+		border-radius:4px;
+	}
+	button{
+		font-family:var(--font-mono);
+		font-size:11px;
+		letter-spacing:0.1em;
+		text-transform:uppercase;
+		color:var(--ink);
+		background:transparent;
+		border:1px solid var(--line);
+		border-radius:6px;
+		padding:8px 12px;
+		min-height:36px;
+		cursor:pointer;
+	}
+	button:hover{border-color:rgba(230,233,233,0.32)}
+	button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+	.panel-meta{
+		margin:12px 0 0;
+		font-size:10px;
+		letter-spacing:0.06em;
+		color:var(--muted);
+		font-variant-numeric:tabular-nums;
+	}
+	@media (max-width:560px){
+		input[type=range]{height:36px}
+		.panel{width:calc(100vw - 32px);left:16px;bottom:16px;padding:12px 14px 14px}
+		.control{margin-bottom:8px}
+	}
+</style>
+</head>
+<body>
+<canvas id="field" aria-label="Animated field of ASCII characters rippling outward from a central mark" role="img"></canvas>
+
+<section class="panel" aria-label="Animation controls">
+	<p class="panel-title">Character field</p>
+	<label class="control">
+		<span class="control-row">Speed <output id="speed-out">1.00</output></span>
+		<input id="speed" type="range" min="0" max="200" value="100" />
+	</label>
+	<label class="control">
+		<span class="control-row">Ring width <output id="width-out">0.045</output></span>
+		<input id="width" type="range" min="10" max="120" value="45" />
+	</label>
+	<label class="control">
+		<span class="control-row">Density <output id="density-out">0.62</output></span>
+		<input id="density" type="range" min="5" max="100" value="62" />
+	</label>
+	<button id="toggle" type="button" aria-pressed="false">Pause</button>
+	<p class="panel-meta" id="meta">0 × 0 characters</p>
+</section>
+
+<script>
+const canvas = document.getElementById('field');
+const ctx = canvas.getContext('2d', { alpha: false });
+const speedEl = document.getElementById('speed');
+const widthEl = document.getElementById('width');
+const densityEl = document.getElementById('density');
+const toggleEl = document.getElementById('toggle');
+const metaEl = document.getElementById('meta');
+const speedOut = document.getElementById('speed-out');
+const widthOut = document.getElementById('width-out');
+const densityOut = document.getElementById('density-out');
+
+const BG = '#1a1a1a';
+const TARGET_CELLS = 14000;
+const LEVELS = 6;
+const RAMP = [
+	['.', ',', '`', "'", ':', ';', '-', '_', '~', '"'],
+	['-', '_', '~', '=', '<', '>', ':', ';', '"', '^'],
+	['=', '+', '-', ':', '/', '\\', '~', '<', '>', '^'],
+	['|', '/', '\\', '=', '+', '[', ']', '<', '>', '^'],
+	['#', '[', ']', '{', '}', '+', '*', '|', '=', 'Y'],
+	['#', '%', '@', '*', '&', '|', '[', ']', 'W', 'M']
+];
+const TEAL_DIM = [38, 58, 60];
+const TEAL_HOT = [166, 190, 190];
+const MARK_TINT = [190, 198, 196];
+
+const state = {
+	speed: 1,
+	ringWidth: 0.045,
+	density: 0.62,
+	paused: false,
+	t: 0,
+	cellW: 8,
+	cellH: 14,
+	fontSize: 10,
+	cols: 0,
+	rows: 0,
+	w: 0,
+	h: 0,
+	dpr: 1
+};
+
+let cells = null;
+let atlas = null;
+
+function hash(a, b) {
+	let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263);
+	h = Math.imul(h ^ (h >>> 13), 1274126177);
+	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function lerp(a, b, t) {
+	return a + (b - a) * t;
+}
+
+function mixColor(a, b, t) {
+	return [
+		Math.round(lerp(a[0], b[0], t)),
+		Math.round(lerp(a[1], b[1], t)),
+		Math.round(lerp(a[2], b[2], t))
+	];
+}
+
+function rgb(c) {
+	return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+}
+
+function noise2(a, b) {
+	const i = Math.floor(a);
+	const j = Math.floor(b);
+	const fa = a - i;
+	const fb = b - j;
+	const ua = fa * fa * (3 - 2 * fa);
+	const ub = fb * fb * (3 - 2 * fb);
+	const h00 = hash(i * 92821 + j * 68917, 13);
+	const h10 = hash((i + 1) * 92821 + j * 68917, 13);
+	const h01 = hash(i * 92821 + (j + 1) * 68917, 13);
+	const h11 = hash((i + 1) * 92821 + (j + 1) * 68917, 13);
+	return lerp(lerp(h00, h10, ua), lerp(h01, h11, ua), ub);
+}
+
+function buildAtlas() {
+	const maxChars = 10;
+	const cw = Math.ceil(state.cellW) + 2;
+	const ch = Math.ceil(state.cellH) + 2;
+	const font = state.fontSize + 'px "JetBrains Mono", ui-monospace, monospace';
+
+	const sheet = document.createElement('canvas');
+	sheet.width = cw * maxChars;
+	sheet.height = ch * LEVELS;
+	const sctx = sheet.getContext('2d');
+	sctx.font = font;
+	sctx.textAlign = 'center';
+	sctx.textBaseline = 'middle';
+	for (let level = 0; level < LEVELS; level++) {
+		const k = level / (LEVELS - 1);
+		sctx.fillStyle = rgb(mixColor(TEAL_DIM, TEAL_HOT, Math.pow(k, 1.25)));
+		for (let c = 0; c < maxChars; c++) {
+			sctx.fillText(RAMP[level][c], c * cw + cw / 2, level * ch + ch / 2);
+		}
+	}
+
+	atlas = { sheet, cw, ch, maxChars };
+}
+
+function resize() {
+	const dpr = Math.min(2, window.devicePixelRatio || 1);
+	const w = window.innerWidth;
+	const h = window.innerHeight;
+	canvas.width = Math.round(w * dpr);
+	canvas.height = Math.round(h * dpr);
+	canvas.style.width = w + 'px';
+	canvas.style.height = h + 'px';
+
+	const baseW = 6.2;
+	const baseH = 13.0;
+	const scale = Math.max(0.7, Math.min(2.2, Math.sqrt(((w / baseW) * (h / baseH)) / TARGET_CELLS)));
+	state.cellW = baseW * scale;
+	state.cellH = baseH * scale;
+	state.fontSize = Math.max(8, Math.round(9.8 * scale));
+	state.dpr = dpr;
+	state.w = w;
+	state.h = h;
+	state.cols = Math.ceil(w / state.cellW) + 1;
+	state.rows = Math.ceil(h / state.cellH) + 1;
+
+	const cx = w / 2;
+	const cy = h / 2;
+	const maxR = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+
+	const n = state.cols * state.rows;
+	const r = new Float32Array(n);
+	const ang = new Float32Array(n);
+	const tex = new Float32Array(n);
+	const wm = new Float32Array(n * RING_COUNT);
+	const px = new Float32Array(n);
+	const py = new Float32Array(n);
+
+	for (let y = 0; y < state.rows; y++) {
+		for (let x = 0; x < state.cols; x++) {
+			const i = y * state.cols + x;
+			const dx = (x + 0.5) * state.cellW - cx;
+			const dy = (y + 0.5) * state.cellH - cy;
+			px[i] = x * state.cellW;
+			py[i] = y * state.cellH;
+			r[i] = Math.hypot(dx, dy) / maxR;
+			ang[i] = Math.atan2(dy, dx);
+			tex[i] = noise2(ang[i] * 3.4 + 7, r[i] * 5.5 + 3);
+			for (let k = 0; k < RING_COUNT; k++) {
+				wm[i * RING_COUNT + k] = 0.6 + 0.8 * noise2(ang[i] * 1.9 + 3, k * 2.7 + 0.5);
+			}
+		}
+	}
+
+	cells = { n, r, ang, tex, wm, px, py, maxR, cx, cy };
+	buildAtlas();
+	metaEl.textContent = state.cols + ' × ' + state.rows + ' characters';
+}
+
+const RING_COUNT = 8;
+const RING_SPAN = 1.15;
+const RING_GAP = RING_SPAN / RING_COUNT;
+const radius = new Float32Array(RING_COUNT);
+
+function drawFrame() {
+	const dpr = state.dpr;
+	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	ctx.fillStyle = BG;
+	ctx.fillRect(0, 0, state.w, state.h);
+
+	if (!cells || !atlas) return;
+
+	const { n, r, ang, tex, wm, px, py, cx, cy } = cells;
+	const t = state.t;
+	const density = state.density;
+	const width = state.ringWidth;
+	const travel = 0.2 * state.speed;
+	const flick = Math.floor(t * 12);
+	const gain = 0.5 + density * 1.25;
+
+	const cw = atlas.cw;
+	const ch = atlas.ch;
+	const sheet = atlas.sheet;
+	const maxChars = atlas.maxChars;
+	const markHalf = Math.min(state.w, state.h) * 0.055;
+
+	ctx.imageSmoothingEnabled = false;
+
+	for (let k = 0; k < RING_COUNT; k++) {
+		radius[k] = (t * travel + k * RING_GAP) % RING_SPAN;
+	}
+
+	for (let i = 0; i < n; i++) {
+		const ri = r[i];
+		let v = 0;
+
+		for (let k = 0; k < RING_COUNT; k++) {
+			const wdt = width * wm[i * RING_COUNT + k];
+			const d = ri - radius[k];
+			if (d > wdt || d < -wdt) continue;
+			const q = 1 - Math.abs(d) / wdt;
+			const g = q * q * (3 - 2 * q);
+			if (g > v) v = g;
+		}
+
+		if (v < 0.015) continue;
+
+		v *= 0.4 + 0.6 * tex[i];
+		v *= 1 - 0.25 * ri;
+		if (ri > 0.84) v *= Math.max(0, 1 - (ri - 0.84) / 0.28);
+		if (ri < 0.095) v *= Math.max(0, (ri - 0.014) / 0.081);
+		if (v < 0.02) continue;
+
+		const b = v > 1 ? 1 : v * 1.6;
+		if (hash(i, flick * 31 + 5) > Math.min(0.95, Math.pow(b, 1.2) * gain)) continue;
+
+		const level = Math.min(LEVELS - 1, Math.floor(Math.pow(b, 1.15) * LEVELS));
+		const ci = Math.floor(hash(i, flick + 977) * maxChars) % maxChars;
+		ctx.drawImage(sheet, ci * cw, level * ch, cw, ch, px[i] - 1, py[i] - 1, cw, ch);
+	}
+
+	ctx.beginPath();
+	ctx.moveTo(cx, cy - markHalf);
+	ctx.lineTo(cx + markHalf, cy);
+	ctx.lineTo(cx, cy + markHalf);
+	ctx.lineTo(cx - markHalf, cy);
+	ctx.closePath();
+	ctx.moveTo(cx, cy - markHalf * 0.44);
+	ctx.lineTo(cx + markHalf * 0.44, cy);
+	ctx.lineTo(cx, cy + markHalf * 0.44);
+	ctx.lineTo(cx - markHalf * 0.44, cy);
+	ctx.closePath();
+	ctx.fillStyle = rgb(MARK_TINT);
+	ctx.globalAlpha = 0.86;
+	ctx.fill('evenodd');
+	ctx.globalAlpha = 1;
+}
+
+let last = performance.now();
+
+function loop(now) {
+	const dt = Math.min(0.05, (now - last) / 1000);
+	last = now;
+	if (!state.paused) state.t += dt;
+	drawFrame();
+	requestAnimationFrame(loop);
+}
+
+function syncOutputs() {
+	speedOut.textContent = state.speed.toFixed(2);
+	widthOut.textContent = state.ringWidth.toFixed(3);
+	densityOut.textContent = state.density.toFixed(2);
+}
+
+speedEl.addEventListener('input', () => {
+	state.speed = Number(speedEl.value) / 100;
+	syncOutputs();
+});
+
+widthEl.addEventListener('input', () => {
+	state.ringWidth = Number(widthEl.value) / 1000;
+	syncOutputs();
+});
+
+densityEl.addEventListener('input', () => {
+	state.density = Number(densityEl.value) / 100;
+	syncOutputs();
+});
+
+toggleEl.addEventListener('click', () => {
+	state.paused = !state.paused;
+	toggleEl.textContent = state.paused ? 'Play' : 'Pause';
+	toggleEl.setAttribute('aria-pressed', String(state.paused));
+});
+
+window.addEventListener('keydown', (e) => {
+	if (e.code === 'Space' && e.target === document.body) {
+		e.preventDefault();
+		toggleEl.click();
+	}
+});
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+	if (resizeTimer) clearTimeout(resizeTimer);
+	resizeTimer = setTimeout(resize, 140);
+});
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+document.fonts.ready.then(() => {
+	resize();
+	syncOutputs();
+	if (reduceMotion) {
+		state.paused = true;
+		state.t = 2.4;
+		toggleEl.textContent = 'Play';
+		toggleEl.setAttribute('aria-pressed', 'true');
+		drawFrame();
+	} else {
+		requestAnimationFrame(loop);
+	}
+});
+</script>
+</body>
+</html>
