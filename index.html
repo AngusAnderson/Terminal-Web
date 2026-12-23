@@ -195,8 +195,12 @@ const RAMP = [
 ];
 const TEAL_DIM = [38, 58, 60];
 const TEAL_HOT = [166, 190, 190];
-const PALE_DIM = [86, 94, 93];
-const PALE_HOT = [214, 220, 218];
+const SAUCER_DIM = [42, 104, 106];
+const SAUCER_HOT = [212, 250, 246];
+const BEAM_DIM = [26, 68, 88];
+const BEAM_HOT = [142, 214, 234];
+const FIG_DIM = [92, 82, 58];
+const FIG_HOT = [246, 231, 198];
 
 const DISC_UP = 0.323;
 const DISC_DOWN = 0.202;
@@ -208,9 +212,10 @@ const BEAM_HW0 = 0.202;
 const BEAM_SLOPE = 0.307;
 const BEAM_LEN = 3.18;
 const SCENE_MID = 1.304;
-const INTRO_END = 7.0;
-const RING_FADE_START = 5.3;
-const TRANSITION = 2.0;
+const INTRO_END = 2.0;
+const RING_FADE_START = 1.45;
+const TRANSITION = 1.0;
+const ZOOM_START = 0.6;
 
 const FIGURES = [
 	[
@@ -276,6 +281,8 @@ const state = {
 let cells = null;
 let fieldAtlas = null;
 let markAtlas = null;
+let beamAtlas = null;
+let peopleAtlas = null;
 let frameGain = 1;
 let frameFlick = 0;
 
@@ -409,7 +416,9 @@ function resize() {
 
 	cells = { n, r, ang, tex, wm, px, py, maxR, cx, cy };
 	fieldAtlas = buildAtlas(TEAL_DIM, TEAL_HOT);
-	markAtlas = buildAtlas(PALE_DIM, PALE_HOT);
+	markAtlas = buildAtlas(SAUCER_DIM, SAUCER_HOT);
+	beamAtlas = buildAtlas(BEAM_DIM, BEAM_HOT);
+	peopleAtlas = buildAtlas(FIG_DIM, FIG_HOT);
 	metaEl.textContent = state.cols + ' × ' + state.rows + ' characters';
 }
 
@@ -423,6 +432,12 @@ function blit(i, b, at) {
 	const level = Math.min(LEVELS - 1, Math.floor(Math.pow(b, 1.15) * LEVELS));
 	const ci = Math.floor(hash(i, frameFlick + 977) * at.maxChars) % at.maxChars;
 	ctx.drawImage(at.sheet, ci * at.cw, level * at.ch, at.cw, at.ch, cells.px[i] - 1, cells.py[i] - 1, at.cw, at.ch);
+}
+
+function sceneZoom() {
+	const target = state.phase === 'hover' ? Math.min(1, state.hoverT / TRANSITION) : 0;
+	const e = target * target * (3 - 2 * target);
+	return ZOOM_START + (1 - ZOOM_START) * e;
 }
 
 function ringFade() {
@@ -439,7 +454,7 @@ function drawRings() {
 	const t = state.t;
 	const width = state.ringWidth;
 	const travel = 0.2 * state.speed;
-	const inner = state.fieldInner;
+	const inner = state.fieldInner * sceneZoom();
 	const band = state.fieldBand;
 	const phase = t * travel;
 
@@ -515,11 +530,10 @@ function sceneAnchor() {
 	};
 }
 
-function drawPeople(a, p) {
+function drawPeople(a, p, S) {
 	const alpha = clamp01((p - 0.5) / 0.5);
 	if (alpha <= 0.01) return;
 
-	const S = state.sceneS;
 	for (let k = 0; k < PEOPLE.length; k++) {
 		const person = PEOPLE[k];
 		const mask = FIGURES[person.mask];
@@ -539,14 +553,14 @@ function drawPeople(a, p) {
 				if (row.charCodeAt(c) !== 35) continue;
 				const tx = ox + c;
 				if (tx < 1 || tx >= state.cols - 1) continue;
-				blit(rowBase + tx, alpha, markAtlas);
+				blit(rowBase + tx, alpha, peopleAtlas);
 			}
 		}
 	}
 }
 
 function drawScene() {
-	const S = state.sceneS;
+	const S = state.sceneS * sceneZoom();
 	const a = sceneAnchor();
 	const beamP = a.p > 0.35 ? clamp01((a.p - 0.35) / 0.65) : 0;
 	const shade = 0.82 + 0.18 * Math.sin(state.t * 6.1) + 0.08 * Math.sin(state.t * 2.3 + 0.9);
@@ -583,6 +597,7 @@ function drawScene() {
 			const i = rowBase + x;
 			const u = ((x + 0.5) * cellW - a.x) / S;
 			let b = 0;
+			let at = markAtlas;
 
 			if (mask[i]) {
 				const dy = (v - DOME_CY) / DOME_H;
@@ -604,19 +619,25 @@ function drawScene() {
 
 			const gx = u / 0.5;
 			const gy = (v - 0.155) / 0.075;
-			if (gx * gx + gy * gy <= 1) b = 0.92;
+			if (gx * gx + gy * gy <= 1) {
+				b = 0.96;
+				at = beamAtlas;
+			}
 
-			if (beamP > 0.001 && b < 0.9) {
+			if (beamP > 0.001) {
 				const bb = beamAt(u, v, shade * beamP, streak[x]);
-				if (bb > b) b = bb;
+				if (bb > b) {
+					b = bb;
+					at = beamAtlas;
+				}
 			}
 
 			if (b < 0.012) continue;
-			blit(i, b > 1 ? 1 : b, markAtlas);
+			blit(i, b > 1 ? 1 : b, at);
 		}
 	}
 
-	drawPeople(a, beamP);
+	drawPeople(a, beamP, S);
 }
 
 function drawFrame() {
@@ -625,7 +646,7 @@ function drawFrame() {
 	ctx.fillStyle = BG;
 	ctx.fillRect(0, 0, state.w, state.h);
 
-	if (!cells || !fieldAtlas || !markAtlas) return;
+	if (!cells || !fieldAtlas || !markAtlas || !beamAtlas || !peopleAtlas) return;
 
 	ctx.imageSmoothingEnabled = false;
 	frameGain = 0.5 + state.density * 1.25;
