@@ -422,7 +422,6 @@ let wheatAtlas = null;
 let barnRedAtlas = null;
 let barnRoofAtlas = null;
 let trimAtlas = null;
-let cowAtlas = null;
 let title = null;
 let frameGain = 1;
 let frameFlick = 0;
@@ -466,6 +465,31 @@ function noise2(a, b) {
 	const h01 = hash(i * 92821 + (j + 1) * 68917, 13);
 	const h11 = hash((i + 1) * 92821 + (j + 1) * 68917, 13);
 	return lerp(lerp(h00, h10, ua), lerp(h01, h11, ua), ub);
+}
+
+function noise3(a, b, c) {
+	const i = Math.floor(a);
+	const j = Math.floor(b);
+	const k = Math.floor(c);
+	const fa = a - i;
+	const fb = b - j;
+	const fc = c - k;
+	const ua = fa * fa * (3 - 2 * fa);
+	const ub = fb * fb * (3 - 2 * fb);
+	const uc = fc * fc * (3 - 2 * fc);
+	const i0 = i * 92821 + j * 68917 + k * 45761;
+	const i1 = (i + 1) * 92821 + j * 68917 + k * 45761;
+	const i2 = i * 92821 + (j + 1) * 68917 + k * 45761;
+	const i3 = (i + 1) * 92821 + (j + 1) * 68917 + k * 45761;
+	const i4 = i * 92821 + j * 68917 + (k + 1) * 45761;
+	const i5 = (i + 1) * 92821 + j * 68917 + (k + 1) * 45761;
+	const i6 = i * 92821 + (j + 1) * 68917 + (k + 1) * 45761;
+	const i7 = (i + 1) * 92821 + (j + 1) * 68917 + (k + 1) * 45761;
+	const h0 = lerp(hash(i0, 13), hash(i1, 13), ua);
+	const h1 = lerp(hash(i2, 13), hash(i3, 13), ua);
+	const h2 = lerp(hash(i4, 13), hash(i5, 13), ua);
+	const h3 = lerp(hash(i6, 13), hash(i7, 13), ua);
+	return lerp(lerp(h0, h1, ub), lerp(h2, h3, ub), uc);
 }
 
 function buildAtlas(dim, hot) {
@@ -548,8 +572,7 @@ function palettesFor(hue, sat) {
 		wheat: [hslToRgb(42, 0.72, 0.26), hslToRgb(46, 0.92, 0.76)],
 		barnRed: [hslToRgb(357, 0.62, 0.24), hslToRgb(357, 0.72, 0.64)],
 		barnRoof: [hslToRgb(351, 0.5, 0.19), hslToRgb(351, 0.58, 0.54)],
-		trim: [hslToRgb(0, 0.03, 0.6), hslToRgb(0, 0.04, 0.94)],
-		cow: [hslToRgb(28, 0.24, 0.52), hslToRgb(34, 0.2, 0.92)]
+		trim: [hslToRgb(0, 0.03, 0.6), hslToRgb(0, 0.04, 0.94)]
 	};
 }
 
@@ -602,7 +625,6 @@ function buildAtlases() {
 	barnRedAtlas = buildAtlas(pal.barnRed[0], pal.barnRed[1]);
 	barnRoofAtlas = buildAtlas(pal.barnRoof[0], pal.barnRoof[1]);
 	trimAtlas = buildAtlas(pal.trim[0], pal.trim[1]);
-	cowAtlas = buildAtlas(pal.cow[0], pal.cow[1]);
 }
 
 function resize() {
@@ -1289,16 +1311,19 @@ function drawOrb(o) {
 	const sr = Math.sin(roll);
 	const cb = Math.cos(bank);
 	const sb = Math.sin(bank);
+	const rbank = o.ringTilt === undefined ? bank : o.ringTilt;
+	const rcb = Math.cos(rbank);
+	const rsb = Math.sin(rbank);
 	const ringIn = o.ringIn;
 	const ringOut = o.ringOut;
-	const ringOn = o.ring && Math.abs(sb) > 0.02;
-	const ringK = ringOn ? cb / sb : 0;
+	const ringOn = o.ring && Math.abs(rsb) > 0.02;
+	const ringK = ringOn ? rcb / rsb : 0;
 
 	let halfW = R * 1.04;
 	let halfH = R * 1.04;
 	if (ringOn) {
-		halfW = R * ringOut * Math.hypot(cr, sr * sb) * 1.04;
-		halfH = R * ringOut * Math.hypot(sr, cr * sb) * 1.04;
+		halfW = R * ringOut * Math.hypot(cr, sr * rsb) * 1.04;
+		halfH = R * ringOut * Math.hypot(sr, cr * rsb) * 1.04;
 	}
 
 	const x0 = Math.max(0, Math.floor((cx - halfW) / cellW));
@@ -1308,6 +1333,8 @@ function drawOrb(o) {
 
 	const bands = o.bands;
 	const phase = o.phase;
+	const spc = Math.cos(spin);
+	const spn = Math.sin(spin);
 
 	for (let y = y0; y <= y1; y++) {
 		const dy = (y + 0.5) * cellH - cy;
@@ -1340,14 +1367,17 @@ function drawOrb(o) {
 				let lat = oy > 1 ? 1 : oy < -1 ? -1 : oy;
 				lat = Math.asin(lat);
 				const lon = Math.atan2(oz, ox) + spin;
-				const cont = 0.62 * noise2(ox * 2.4 + oz * 1.7 + 3.3, oy * 2.4 + 7.1) + 0.38 * noise2(oz * 3.4 + ox * 2.1 + 1.1, oy * 3.6 + 2.7);
-				const spot = 0.7 + 0.52 * cont;
+				const scx = ox * spc - oz * spn;
+				const scz = ox * spn + oz * spc;
+				const cont = 0.68 * noise3(scx * 1.9 + 2.3, oy * 1.9 + 7.1, scz * 1.9 + 5.7) + 0.32 * noise3(scx * 3.7 + 1.1, oy * 3.7 + 3.4, scz * 3.7 + 8.2);
+				const land = smooth(ramp(0.4, 0.62, cont));
 				const warp = 0.55 * Math.sin(lat * 2.1 + phase) + 0.34 * Math.sin(lon * 2 + lat * 1.4);
 				const b1 = Math.sin(lat * 6.2 * bands + warp) * 0.5 + 0.5;
 				const b2 = Math.sin(lat * 14.7 * bands + warp * 1.8 + 1.2) * 0.5 + 0.5;
-				const shadeRow = (0.58 + 0.46 * b1) * (0.86 + 0.16 * b2);
+				const shadeRow = (0.66 + 0.34 * b1) * (0.88 + 0.14 * b2);
+				const alb = 0.52 + 0.62 * land;
 
-				b = (0.09 + lw) * shadeRow * spot;
+				b = (0.09 + lw) * shadeRow * alb;
 				if (d2 > 0.74) b += (d2 - 0.74) * 0.3;
 				if (b > 0.72) b = 0.72 + 0.28 * (1 - Math.exp(-(b - 0.72) * 2.6));
 				b *= gain;
@@ -1357,7 +1387,7 @@ function drawOrb(o) {
 				const xr = cr * nx + sr * ny;
 				const yr = -sr * nx + cr * ny;
 				const t = -yr * ringK;
-				const pr = Math.hypot(xr, -sb * yr + cb * t) / ringOut;
+				const pr = Math.hypot(xr, -rsb * yr + rcb * t) / ringOut;
 				if (pr >= ringIn && pr <= 1 && !(onDisc && t < discZ)) {
 					const edge = Math.min(pr - ringIn, 1 - pr);
 					if (edge > 0.004) {
@@ -1390,15 +1420,37 @@ function planetRadius(s) {
 }
 
 function drawPlanet(s) {
+	const w = state.w;
+	const h = state.h;
+	const R = planetRadius(s);
+	const cx = w * 0.5;
+	const cy = h * 0.5;
+	const oa = state.t * 0.46;
+	const ca = Math.cos(oa);
+	const sa = Math.sin(oa);
+	const depth = sa * 0.66;
+	const sx = cx + ca * R * 1.3;
+	const sy = cy + sa * R * 0.98;
+	const sSize = R * (0.34 + 0.055 * depth);
+	const near = depth >= 0;
+	const clip = near
+		? null
+		: (px, py) => {
+			const ex = px - cx;
+			const ey = py - cy;
+			return ex * ex + ey * ey > R * R * 1.005;
+		};
+	if (!near && R > 8) drawSaucerAt(sx, sy, sSize, 0.74, clip);
 	drawOrb({
-		x: state.w * 0.5,
-		y: state.h * 0.5,
-		R: planetRadius(s),
+		x: cx,
+		y: cy,
+		R: R,
 		gain: 1,
 		bands: 1,
 		phase: state.t * 0.05,
 		spin: state.orbit.yaw,
 		bank: state.orbit.bank,
+		ringTilt: 0.305 + (state.orbit.bank - 0.305) * 0.22,
 		roll: -0.34,
 		ring: true,
 		ringIn: 0.66,
@@ -1406,6 +1458,7 @@ function drawPlanet(s) {
 		at: orbAtlas,
 		rat: ringAtlas
 	});
+	if (near && R > 8) drawSaucerAt(sx, sy, sSize, 1.05, null);
 }
 
 function landSurface(u) {
@@ -1549,51 +1602,213 @@ function drawSilo(u) {
 	}
 }
 
-const COW = [
-	"....#######....",
-	"...#########...",
-	"oo#############",
-	"oo#############",
-	"...#########...",
-	"...#########...",
-	"...#..#..#....."
+function drawFarmhouse(u) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const surf = state.surf;
+	const c0 = Math.round(u * cols);
+	if (c0 < 12 || c0 > cols - 13) return;
+	const base = surf[c0];
+	if (base < 16 || base >= rows) return;
+	for (let r = 1; r <= 12; r++) {
+		const y = base - r;
+		if (y < 0) break;
+		const rowBase = y * cols;
+		let half = 8;
+		let at = trimAtlas;
+		let b = 0.8;
+		let roof = false;
+		if (r === 9) {
+			half = 9;
+			b = 0.94;
+		} else if (r === 10) {
+			half = 6;
+			at = barnRoofAtlas;
+			b = 0.88;
+			roof = true;
+		} else if (r === 11) {
+			half = 3;
+			at = barnRoofAtlas;
+			b = 0.84;
+			roof = true;
+		} else if (r === 12) {
+			half = 1;
+			at = barnRoofAtlas;
+			b = 0.95;
+		}
+		for (let c = c0 - half; c <= c0 + half; c++) {
+			if (c < 0 || c >= cols) continue;
+			const i = rowBase + c;
+			const ad = Math.abs(c - c0);
+			let use = at;
+			let v = b;
+			if (ad === half) {
+				use = trimAtlas;
+				v = roof ? 0.98 : 0.92;
+			} else if (!roof && r <= 8) {
+				if (r <= 3 && ad <= 1) {
+					v = 0.12;
+					if (ad === 1 || r === 3) {
+						use = trimAtlas;
+						v = 0.9;
+					}
+				} else if (r >= 4 && r <= 5 && ((ad >= 2 && ad <= 3) || (ad >= 5 && ad <= 6))) {
+					v = 0.14;
+				}
+			}
+			v *= 0.9 + 0.14 * hash(i, 811);
+			blitStill(i, v > 1 ? 1 : v, use);
+		}
+	}
+}
+
+function drawShed(u) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const surf = state.surf;
+	const c0 = Math.round(u * cols);
+	if (c0 < 13 || c0 > cols - 14) return;
+	const base = surf[c0];
+	if (base < 10 || base >= rows) return;
+	for (let r = 1; r <= 7; r++) {
+		const y = base - r;
+		if (y < 0) break;
+		const rowBase = y * cols;
+		const roof = r >= 6;
+		const half = r === 7 ? 5 : r === 6 ? 8 : 10;
+		const at = roof ? trimAtlas : barnRedAtlas;
+		let b = roof ? (r === 7 ? 0.86 : 0.92) : 0.6;
+		for (let c = c0 - half; c <= c0 + half; c++) {
+			if (c < 0 || c >= cols) continue;
+			const i = rowBase + c;
+			const ad = Math.abs(c - c0);
+			let use = at;
+			let v = b;
+			if (ad === half) {
+				use = trimAtlas;
+				v = roof ? 0.98 : 0.94;
+			} else if (!roof) {
+				if (r <= 3 && ad <= 2) {
+					use = trimAtlas;
+					v = 0.12;
+					if (ad === 2 || r === 3) {
+						v = 0.9;
+					}
+				} else if (r >= 4 && r <= 5 && ad >= 4 && ad <= 6) {
+					v = 0.14;
+				}
+			}
+			v *= 0.9 + 0.16 * hash(i, 907);
+			blitStill(i, v > 1 ? 1 : v, use);
+		}
+	}
+}
+
+function drawTractor(u) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const surf = state.surf;
+	const c0 = Math.round(u * cols);
+	if (c0 < 13 || c0 > cols - 14) return;
+	const base = surf[c0];
+	if (base < 11 || base >= rows) return;
+	for (let r = 1; r <= 8; r++) {
+		const y = base - r;
+		if (y < 0) break;
+		const rowBase = y * cols;
+		for (let c = c0 - 11; c <= c0 + 11; c++) {
+			if (c < 0 || c >= cols) continue;
+			const dc = c - c0;
+			let use = null;
+			let v = 0;
+			const ar = (dc + 5) / 3.3;
+			const arr = (r - 2.2) / 1.7;
+			if (ar * ar + arr * arr <= 1) {
+				use = barnRoofAtlas;
+				v = 0.42;
+			}
+			const af = (dc - 7) / 2;
+			const afr = (r - 2.1) / 1.1;
+			if (af * af + afr * afr <= 1) {
+				use = barnRoofAtlas;
+				v = 0.42;
+			}
+			if (r >= 3 && r <= 4 && dc >= -8 && dc <= 6) {
+				use = barnRedAtlas;
+				v = 0.86;
+			}
+			if (r >= 5 && r <= 6 && dc >= -9 && dc <= -3) {
+				use = barnRedAtlas;
+				v = 0.66;
+				if (dc >= -8 && dc <= -4) {
+					use = trimAtlas;
+					v = 0.92;
+				}
+			}
+			if (r === 7 && dc >= -10 && dc <= -2) {
+				use = trimAtlas;
+				v = 0.9;
+			}
+			if (r >= 4 && r <= 5 && dc === 5) {
+				use = trimAtlas;
+				v = 0.8;
+			}
+			if (!use) continue;
+			const i = rowBase + c;
+			v *= 0.9 + 0.16 * hash(i, 641);
+			blitStill(i, v > 1 ? 1 : v, use);
+		}
+	}
+}
+
+const PERSON = [
+	"......###......",
+	"......###......",
+	".....#####.....",
+	"......###......",
+	"..###########..",
+	"..#...###...#..",
+	"......###......",
+	".....#####.....",
+	".....#####.....",
+	".....#...#.....",
+	".....#...#.....",
+	"....##...##...."
 ];
 
-function drawCow(cx, baseY, wide, spin, fade) {
+function drawPerson(cx, baseY, wide, spin, fade) {
 	if (fade <= 0.02) return;
 	const cols = state.cols;
 	const rows = state.rows;
 	const cellW = state.cellW;
 	const cellH = state.cellH;
-	const srcH = COW.length;
-	const srcW = COW[0].length;
+	const srcH = PERSON.length;
+	const srcW = PERSON[0].length;
 	const cs = Math.cos(spin);
 	const k = Math.abs(cs);
-	const span = Math.max(3, Math.round(wide * (0.22 + 0.78 * k)));
+	const span = Math.max(2, Math.round(wide * (0.2 + 0.8 * k)));
 	const c0 = Math.round(cx / cellW) - (span >> 1);
 	const r0 = Math.round(baseY / cellH) - srcH;
-	const dim = 0.6 + 0.4 * k;
+	const dim = 0.62 + 0.38 * k;
 	for (let r = 0; r < srcH; r++) {
 		const y = r0 + r;
 		if (y < 0 || y >= rows) continue;
-		const line = COW[r];
+		const line = PERSON[r];
 		for (let c = 0; c < span; c++) {
 			const x = c0 + c;
 			if (x < 0 || x >= cols) continue;
 			let q = Math.floor(((c + 0.5) / span) * srcW);
 			if (q > srcW - 1) q = srcW - 1;
 			if (cs < 0) q = srcW - 1 - q;
-			const ch = line.charAt(q);
-			let v = ch === '#' ? 0.92 : ch === 'o' ? 0.98 : 0;
-			if (v <= 0) continue;
+			if (line.charAt(q) !== '#') continue;
 			const i = y * cols + x;
-			v *= fade * dim * (0.92 + 0.12 * hash(i, 887));
-			blitStill(i, v > 1 ? 1 : v, cowAtlas);
+			let v = 0.94 * fade * dim * (0.94 + 0.12 * hash(i, 887));
+			blitStill(i, v > 1 ? 1 : v, peopleAtlas);
 		}
 	}
 }
 
-function drawSaucerAt(sx, sy, S, flare) {
+function drawSaucerAt(sx, sy, S, flare, clip) {
 	const cellW = state.cellW;
 	const cellH = state.cellH;
 	const cols = state.cols;
@@ -1618,6 +1833,7 @@ function drawSaucerAt(sx, sy, S, flare) {
 		for (let x = x0; x <= x1; x++) {
 			const i = rowBase + x;
 			if (!mask[i]) continue;
+			if (clip && !clip((x + 0.5) * cellW, (y + 0.5) * cellH)) continue;
 			const u = ((x + 0.5) * cellW - sx) / S;
 			const dy = (v - DOME_CY) / DOME_H;
 			const dx = u / DOME_W;
@@ -1713,23 +1929,6 @@ function drawLanding(s) {
 	const clrY0 = Math.max(0, Math.floor((clrCy - clrY) / cellH));
 	const clrY1 = Math.min(rows - 1, Math.ceil((clrCy + clrY) / cellH));
 
-	drawOrb({
-		x: w * 0.74,
-		y: hy - h * 0.3,
-		R: Math.min(w, h) * 0.075,
-		gain: 0.82,
-		bands: 1.4,
-		phase: 1.3,
-		spin: t * 0.04,
-		bank: 0.347,
-		roll: -0.4,
-		ring: true,
-		ringIn: 0.66,
-		ringOut: 2,
-		at: orbAtlas,
-		rat: ringAtlas
-	});
-
 	for (let x = 0; x < cols; x++) {
 		const sr = surf[x];
 		if (sr >= rows) continue;
@@ -1808,19 +2007,20 @@ function drawLanding(s) {
 
 	drawBarn(0.235);
 	drawSilo(0.275);
+	drawTractor(0.44);
+	drawShed(0.55);
+	drawFarmhouse(0.815);
 
 	const beamTop = sy + S * 0.16;
 	drawLandingBeam(sx, beamTop, S, gYat, beam);
 
-	if (hover > 0.12 && beam > 0.3) {
-		const cowH = cellH * 7;
-		const cyc = (t * 0.16) % 1;
-		const fade = smooth(ramp(0, 0.1, cyc)) * (1 - smooth(ramp(0.86, 1, cyc)));
-		const baseY = lerp(gYat, beamTop + cowH, cyc);
+	if (beam > 0.12) {
+		const fade = smooth(ramp(0.12, 0.4, beam));
+		const baseY = gYat - cellH * 2.4 + Math.sin(t * 1.35) * cellH * 0.5;
 		const q = clamp01((baseY - beamTop) / Math.max(1, gYat - beamTop));
 		const hw = S * 0.24 + S * 0.42 * q;
-		const wide = Math.max(4, Math.min(15, Math.round((2 * hw * 0.85) / cellW)));
-		drawCow(sx, baseY, wide, t * 2.2, fade);
+		const wide = Math.max(5, Math.min(15, Math.round((2 * hw * 0.9) / cellW)));
+		drawPerson(sx, baseY, wide, t * 2.0, fade);
 	}
 
 	drawSaucerAt(sx, sy, S, 1);
@@ -1916,7 +2116,7 @@ function loop(now) {
 		const o = state.orbit;
 		if (!o.drag) {
 			o.yaw += o.vYaw * dt;
-			o.bank = Math.max(-1.45, Math.min(1.45, o.bank + o.vBank * dt));
+			o.bank = Math.max(-3.14, Math.min(3.14, o.bank + o.vBank * dt));
 			o.vYaw *= Math.exp(-dt * 3.6);
 			o.vBank *= Math.exp(-dt * 3.6);
 		}
@@ -2083,7 +2283,7 @@ canvas.addEventListener('pointermove', (e) => {
 	const dx = (e.clientX - o.lastX) * 0.0072;
 	const dy = (e.clientY - o.lastY) * 0.0072;
 	o.yaw += dx;
-	o.bank = Math.max(-1.45, Math.min(1.45, o.bank + dy));
+	o.bank = Math.max(-3.14, Math.min(3.14, o.bank + dy));
 	o.vYaw = Math.max(-3.2, Math.min(3.2, dx / span));
 	o.vBank = Math.max(-3.2, Math.min(3.2, dy / span));
 	o.lastX = e.clientX;
