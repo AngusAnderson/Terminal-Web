@@ -17,7 +17,8 @@
 		--font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
 	}
 	*{box-sizing:border-box}
-	html{height:100%}
+	html{height:100%;scrollbar-width:none;-ms-overflow-style:none}
+	html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0;display:none}
 	body{
 		margin:0;
 		background:var(--bg);
@@ -40,6 +41,26 @@
 		height:380vh;
 		pointer-events:none;
 	}
+	.scenes{
+		position:fixed;
+		right:clamp(10px,1.8vw,22px);
+		top:50%;
+		transform:translateY(-50%);
+		display:flex;
+		flex-direction:column;
+		gap:13px;
+		z-index:2;
+		pointer-events:none;
+	}
+	.scenes span{
+		display:block;
+		width:clamp(18px,2vw,26px);
+		height:3px;
+		border-radius:2px;
+		background:rgba(230,233,233,0.2);
+		transition:background 420ms ease;
+	}
+	.scenes span.on{background:rgba(230,233,233,0.78)}
 	.hint{
 		position:fixed;
 		right:clamp(16px,3vw,32px);
@@ -209,6 +230,7 @@
 <body>
 <canvas id="field" aria-label="Animated ASCII scene: a saucer pulses character ripples outward, then hovers with a beam carrying figures beneath it. Scrolling continues the journey down to a ringed planet and an alien landing site" role="img"></canvas>
 <div class="track" aria-hidden="true"></div>
+<div class="scenes" id="scenes" aria-hidden="true"><span></span><span></span><span></span></div>
 <p class="hint" id="hint" aria-hidden="true">scroll</p>
 
 <section class="panel" aria-label="Animation controls">
@@ -261,6 +283,8 @@ const titleEl = document.getElementById('title');
 const tintEl = document.getElementById('tint');
 const swatchEl = document.getElementById('swatch');
 const hintEl = document.getElementById('hint');
+const scenesEl = document.getElementById('scenes');
+const sceneDots = scenesEl ? Array.from(scenesEl.children) : [];
 
 const BG = '#1a1a1a';
 const TARGET_CELLS = 38000;
@@ -369,6 +393,7 @@ const state = {
 	pal: null,
 	scroll: 0,
 	orbit: { yaw: 0, bank: 0.305, vYaw: 0, vBank: 0, drag: false, lastX: 0, lastY: 0, lastT: 0 },
+	sceneIdx: -1,
 	landX: 0,
 	landY: 0,
 	landVX: 0,
@@ -393,6 +418,11 @@ let peakAtlas = null;
 let treeAtlas = null;
 let barnAtlas = null;
 let roofAtlas = null;
+let wheatAtlas = null;
+let barnRedAtlas = null;
+let barnRoofAtlas = null;
+let trimAtlas = null;
+let cowAtlas = null;
 let title = null;
 let frameGain = 1;
 let frameFlick = 0;
@@ -514,7 +544,12 @@ function palettesFor(hue, sat) {
 		peak: [hslToRgb(hue + 46, 0.32 * sat, 0.23), hslToRgb(hue + 46, 0.36 * sat, 0.64)],
 		tree: [hslToRgb(hue - 58, 0.34 * sat, 0.22), hslToRgb(hue - 58, 0.4 * sat, 0.78)],
 		build: [hslToRgb(hue + 40, 0.34 * sat, 0.24), hslToRgb(hue + 40, 0.44 * sat, 0.9)],
-		roof: [hslToRgb(hue + 190, 0.44 * sat, 0.26), hslToRgb(hue + 190, 0.52 * sat, 0.84)]
+		roof: [hslToRgb(hue + 190, 0.44 * sat, 0.26), hslToRgb(hue + 190, 0.52 * sat, 0.84)],
+		wheat: [hslToRgb(42, 0.72, 0.26), hslToRgb(46, 0.92, 0.76)],
+		barnRed: [hslToRgb(357, 0.62, 0.24), hslToRgb(357, 0.72, 0.64)],
+		barnRoof: [hslToRgb(351, 0.5, 0.19), hslToRgb(351, 0.58, 0.54)],
+		trim: [hslToRgb(0, 0.03, 0.6), hslToRgb(0, 0.04, 0.94)],
+		cow: [hslToRgb(28, 0.24, 0.52), hslToRgb(34, 0.2, 0.92)]
 	};
 }
 
@@ -563,6 +598,11 @@ function buildAtlases() {
 	treeAtlas = buildAtlas(pal.tree[0], pal.tree[1]);
 	barnAtlas = buildAtlas(pal.build[0], pal.build[1]);
 	roofAtlas = buildAtlas(pal.roof[0], pal.roof[1]);
+	wheatAtlas = buildAtlas(pal.wheat[0], pal.wheat[1]);
+	barnRedAtlas = buildAtlas(pal.barnRed[0], pal.barnRed[1]);
+	barnRoofAtlas = buildAtlas(pal.barnRoof[0], pal.barnRoof[1]);
+	trimAtlas = buildAtlas(pal.trim[0], pal.trim[1]);
+	cowAtlas = buildAtlas(pal.cow[0], pal.cow[1]);
 }
 
 function resize() {
@@ -1300,15 +1340,16 @@ function drawOrb(o) {
 				let lat = oy > 1 ? 1 : oy < -1 ? -1 : oy;
 				lat = Math.asin(lat);
 				const lon = Math.atan2(oz, ox) + spin;
-				const lonN = noise2(Math.cos(lon) * 1.3 + 4.1, Math.sin(lon) * 1.3 + 9.3);
-				const spot = 0.92 + 0.16 * lonN;
+				const cont = 0.62 * noise2(ox * 2.4 + oz * 1.7 + 3.3, oy * 2.4 + 7.1) + 0.38 * noise2(oz * 3.4 + ox * 2.1 + 1.1, oy * 3.6 + 2.7);
+				const spot = 0.7 + 0.52 * cont;
 				const warp = 0.55 * Math.sin(lat * 2.1 + phase) + 0.34 * Math.sin(lon * 2 + lat * 1.4);
 				const b1 = Math.sin(lat * 6.2 * bands + warp) * 0.5 + 0.5;
 				const b2 = Math.sin(lat * 14.7 * bands + warp * 1.8 + 1.2) * 0.5 + 0.5;
-				const shadeRow = (0.55 + 0.5 * b1) * (0.85 + 0.18 * b2);
+				const shadeRow = (0.58 + 0.46 * b1) * (0.86 + 0.16 * b2);
 
 				b = (0.09 + lw) * shadeRow * spot;
 				if (d2 > 0.74) b += (d2 - 0.74) * 0.3;
+				if (b > 0.72) b = 0.72 + 0.28 * (1 - Math.exp(-(b - 0.72) * 2.6));
 				b *= gain;
 			}
 
@@ -1413,25 +1454,72 @@ function drawBarn(u) {
 	const rows = state.rows;
 	const surf = state.surf;
 	const c0 = Math.round(u * cols);
-	if (c0 < 9 || c0 > cols - 10) return;
+	if (c0 < 18 || c0 > cols - 19) return;
 	const base = surf[c0];
-	if (base < 14 || base >= rows) return;
-	for (let r = 1; r <= 12; r++) {
+	if (base < 18 || base >= rows) return;
+	for (let r = 1; r <= 17; r++) {
 		const y = base - r;
+		if (y < 0) break;
 		const rowBase = y * cols;
-		const roof = r > 7;
-		const half = roof ? 11 - (r - 8) * 2 : 8;
-		const at = roof ? roofAtlas : barnAtlas;
+		let half = 13;
+		let at = barnRedAtlas;
+		let b = 0.8;
+		let edge = false;
+		if (r === 10) {
+			half = 15;
+			at = trimAtlas;
+			b = 0.94;
+		} else if (r >= 11 && r <= 15) {
+			half = 14 - (r - 11) * 3;
+			at = barnRoofAtlas;
+			b = 0.74;
+			edge = true;
+		} else if (r === 16) {
+			half = 2;
+			b = 0.84;
+			edge = true;
+		} else if (r === 17) {
+			half = 1;
+			at = trimAtlas;
+			b = 0.98;
+		}
+		if (half < 1) half = 1;
 		for (let c = c0 - half; c <= c0 + half; c++) {
 			if (c < 0 || c >= cols) continue;
 			const i = rowBase + c;
-			const ac = Math.abs(c - c0);
-			let b = roof ? (r === 12 ? 0.98 : 0.84) : 0.86;
-			if (!roof && r <= 3 && ac <= 2) b = 0.16;
-			if (!roof && r === 7 && ac <= 1) b = 0.96;
-			if (ac === half || r === 1) b *= 0.3;
-			b *= 0.86 + 0.2 * hash(i, 617);
-			blitStill(i, b > 1 ? 1 : b, at);
+			const dc = c - c0;
+			const ad = Math.abs(dc);
+			let use = at;
+			let v = b;
+			if (edge) {
+				if (ad === half) {
+					use = trimAtlas;
+					v = 0.92;
+				}
+			} else if (r <= 9) {
+				if (r <= 5 && ad <= 5) {
+					v = 0.1;
+					if (ad === 5 || r === 5) {
+						use = trimAtlas;
+						v = 0.9;
+					} else if (ad >= 2 && ad <= 3 && r >= 2 && r <= 4) {
+						v = 0.62;
+					}
+				} else if (ad === 13) {
+					use = trimAtlas;
+					v = 0.9;
+				} else if (r === 8 && ad <= 1) {
+					use = trimAtlas;
+					v = 0.96;
+				} else if (r >= 6 && r <= 7 && ad >= 9 && ad <= 10) {
+					use = trimAtlas;
+					v = 0.88;
+				} else if (r === 9) {
+					v = 0.9;
+				}
+			}
+			v *= 0.9 + 0.14 * hash(i, 617);
+			blitStill(i, v > 1 ? 1 : v, use);
 		}
 	}
 }
@@ -1457,6 +1545,50 @@ function drawSilo(u) {
 			if (!cap && (c === c0 - 3 || c === c0 + 3)) b = 0.88;
 			b *= 0.88 + 0.16 * hash(i, 733);
 			blitStill(i, b > 1 ? 1 : b, at);
+		}
+	}
+}
+
+const COW = [
+	"....#######....",
+	"...#########...",
+	"oo#############",
+	"oo#############",
+	"...#########...",
+	"...#########...",
+	"...#..#..#....."
+];
+
+function drawCow(cx, baseY, wide, spin, fade) {
+	if (fade <= 0.02) return;
+	const cols = state.cols;
+	const rows = state.rows;
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+	const srcH = COW.length;
+	const srcW = COW[0].length;
+	const cs = Math.cos(spin);
+	const k = Math.abs(cs);
+	const span = Math.max(3, Math.round(wide * (0.22 + 0.78 * k)));
+	const c0 = Math.round(cx / cellW) - (span >> 1);
+	const r0 = Math.round(baseY / cellH) - srcH;
+	const dim = 0.6 + 0.4 * k;
+	for (let r = 0; r < srcH; r++) {
+		const y = r0 + r;
+		if (y < 0 || y >= rows) continue;
+		const line = COW[r];
+		for (let c = 0; c < span; c++) {
+			const x = c0 + c;
+			if (x < 0 || x >= cols) continue;
+			let q = Math.floor(((c + 0.5) / span) * srcW);
+			if (q > srcW - 1) q = srcW - 1;
+			if (cs < 0) q = srcW - 1 - q;
+			const ch = line.charAt(q);
+			let v = ch === '#' ? 0.92 : ch === 'o' ? 0.98 : 0;
+			if (v <= 0) continue;
+			const i = y * cols + x;
+			v *= fade * dim * (0.92 + 0.12 * hash(i, 887));
+			blitStill(i, v > 1 ? 1 : v, cowAtlas);
 		}
 	}
 }
@@ -1558,9 +1690,9 @@ function drawLanding(s) {
 
 	const S = Math.min(w, h) * 0.13;
 	const gY = hy - landSurface(0.5) * h;
-	const restY = gY - S * 0.26;
+	const restY = gY - S * 1.15;
 	const dp = smooth(ramp(0.66, 0.96, s));
-	const hover = smooth(ramp(0.94, 0.99, s));
+	const hover = smooth(ramp(0.975, 1, s));
 	let sx = w * 0.5 + (1 - dp) * Math.sin(s * 7) * S * 0.8 + state.landX * hover;
 	let sy = lerp(-S * 2.2, restY, dp) + Math.sin(t * 1.5) * S * 0.03 * dp + state.landY * hover;
 	const gYat = hy - landSurface(clamp01(sx / w)) * h;
@@ -1568,10 +1700,10 @@ function drawLanding(s) {
 	if (sx < S * 0.8) sx = S * 0.8;
 	if (sx > w - S * 0.8) sx = w - S * 0.8;
 	state.landRestY = restY;
-	state.landGroundY = gYat - S * 0.9;
+	state.landGroundY = gYat - S * 1;
 	const beamS = smooth(ramp(0.68, 0.78, s)) * (1 - smooth(ramp(0.86, 0.95, s)));
 	const above = (gYat - sy) / S;
-	const hoverBeam = hover * clamp01((above - 0.5) / 1.1) * 0.62;
+	const hoverBeam = clamp01((above - 0.35) / 0.6) * 0.72;
 	const beam = Math.max(beamS, hoverBeam);
 	const clrX = S * 1.25;
 	const clrY = S * 0.78;
@@ -1611,15 +1743,22 @@ function drawLanding(s) {
 		for (let y = top; y < rows; y++) {
 			const i = y * cols + x;
 			const py = (y + 0.5) * cellH;
-			let b = 0.6 - 1.15 * ((py - sy) / span);
+			const dv = (py - sy) / span;
+			let b = 0.6 - 1.15 * dv;
 			if (b <= 0.02) continue;
 			b *= 0.52 + 0.8 * tex[i];
 			if (py - sy < cellH * 1.3) b += 0.32;
+			let at = landAtlas;
+			const fc = Math.floor(((x + 0.5) / cols) * 6.5 + dv * 2.2);
+			if (hash(fc * 71 + Math.floor(dv * 6.5), 607) > 0.55) {
+				at = wheatAtlas;
+				b *= 1.12 + 0.22 * Math.sin(dv * 54 + fc * 1.7);
+			}
 			if (inCol && y >= clrY0 && y <= clrY1) {
 				const cdy = (py - clrCy) / clrY;
 				if (cd2 + cdy * cdy < 1) b *= 0.16;
 			}
-			blitStill(i, b > 1 ? 1 : b, landAtlas);
+			blitStill(i, b > 1 ? 1 : b, at);
 		}
 	}
 
@@ -1670,7 +1809,20 @@ function drawLanding(s) {
 	drawBarn(0.235);
 	drawSilo(0.275);
 
-	drawLandingBeam(sx, sy + S * 0.16, S, gYat, beam);
+	const beamTop = sy + S * 0.16;
+	drawLandingBeam(sx, beamTop, S, gYat, beam);
+
+	if (hover > 0.12 && beam > 0.3) {
+		const cowH = cellH * 7;
+		const cyc = (t * 0.16) % 1;
+		const fade = smooth(ramp(0, 0.1, cyc)) * (1 - smooth(ramp(0.86, 1, cyc)));
+		const baseY = lerp(gYat, beamTop + cowH, cyc);
+		const q = clamp01((baseY - beamTop) / Math.max(1, gYat - beamTop));
+		const hw = S * 0.24 + S * 0.42 * q;
+		const wide = Math.max(4, Math.min(15, Math.round((2 * hw * 0.85) / cellW)));
+		drawCow(sx, baseY, wide, t * 2.2, fade);
+	}
+
 	drawSaucerAt(sx, sy, S, 1);
 }
 
@@ -1688,6 +1840,12 @@ function drawFrame() {
 	frameOcc = 0;
 
 	const wts = sceneWeights();
+
+	const idx = wts.hero >= wts.planet && wts.hero >= wts.land ? 0 : wts.planet >= wts.land ? 1 : 2;
+	if (idx !== state.sceneIdx) {
+		state.sceneIdx = idx;
+		for (let k = 0; k < sceneDots.length; k++) sceneDots[k].classList.toggle('on', k === idx);
+	}
 
 	if (wts.hero > 0.004) {
 		ctx.globalAlpha = wts.hero;
@@ -1764,7 +1922,7 @@ function loop(now) {
 		}
 		o.yaw += dt * 0.05;
 
-		const hoverK = smooth(ramp(0.94, 0.99, state.scroll));
+		const hoverK = smooth(ramp(0.975, 1, state.scroll));
 		let lx = 0;
 		let ly = 0;
 		if (state.ptrOn && hoverK > 0.5) {
