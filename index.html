@@ -328,9 +328,11 @@ const state = {
 	panVX: 0,
 	panVY: 0,
 	panMaxX: 0,
-	panMaxY: 0,
+	panUp: 0,
+	panDown: 0,
 	ptrX: 0,
 	ptrY: 0,
+	ptrOn: false,
 	fieldInner: 0.2,
 	fieldBand: 0.05,
 	streak: null,
@@ -532,8 +534,10 @@ function resize() {
 	state.sceneX = w * 0.5;
 	state.sceneMidY = availH * 0.5;
 	state.sceneY = availH * 0.5 - SCENE_MID * sceneS * ZOOM_END;
-	state.panMaxX = w * 0.16;
-	state.panMaxY = availH * 0.1;
+	const saucerS = sceneS * ZOOM_END;
+	state.panMaxX = Math.max(0, w * 0.5 - saucerS - 18);
+	state.panUp = Math.max(0, state.sceneY - 0.72 * saucerS - 14);
+	state.panDown = Math.max(0, availH - (state.sceneY + BEAM_LEN * saucerS * 0.7) - 12);
 	state.fieldInner = (sceneS * 1.04) / maxR;
 	state.titleY = narrow ? availH * 0.5 : h * 0.5;
 
@@ -672,15 +676,20 @@ function beamAt(u, v, shade, streak) {
 	return b * shade;
 }
 
-function sceneAnchor() {
+function sceneBase() {
 	const target = state.phase === 'hover' ? Math.min(1, state.hoverT / TRANSITION) : 0;
 	const e = target * target * (3 - 2 * target);
+	return { x: state.sceneX, y: lerp(state.sceneMidY, state.sceneY, e), p: e };
+}
+
+function sceneAnchor() {
+	const b = sceneBase();
 	const bob = Math.sin(state.t * 1.05) * 0.07 + Math.sin(state.t * 0.43 + 1.7) * 0.032;
 	const sway = Math.sin(state.t * 0.58 + 0.5) * 0.016;
 	return {
-		x: state.sceneX + (sway * state.sceneS + state.panX) * e,
-		y: lerp(state.sceneMidY, state.sceneY, e) + (bob * state.sceneS + state.panY) * e,
-		p: e
+		x: b.x + (sway * state.sceneS + state.panX) * b.p,
+		y: b.y + (bob * state.sceneS + state.panY) * b.p,
+		p: b.p
 	};
 }
 
@@ -1079,10 +1088,15 @@ function loop(now) {
 		if (state.phase === 'hover') {
 			state.hoverT = Math.min(TRANSITION, state.hoverT + dt);
 		}
-		const tx = state.ptrX * state.panMaxX;
-		const ty = state.ptrY * state.panMaxY;
-		state.panVX += ((tx - state.panX) * 22 - state.panVX * 7.2) * dt;
-		state.panVY += ((ty - state.panY) * 22 - state.panVY * 7.2) * dt;
+		const b = sceneBase();
+		let tx = 0;
+		let ty = 0;
+		if (state.ptrOn) {
+			tx = Math.max(-state.panMaxX, Math.min(state.panMaxX, state.ptrX - b.x));
+			ty = Math.max(-state.panUp, Math.min(state.panDown, state.ptrY - b.y));
+		}
+		state.panVX += ((tx - state.panX) * 18 - state.panVX * 6.8) * dt;
+		state.panVY += ((ty - state.panY) * 18 - state.panVY * 6.8) * dt;
 		state.panX += state.panVX * dt;
 		state.panY += state.panVY * dt;
 	}
@@ -1185,15 +1199,13 @@ replayEl.addEventListener('click', () => {
 
 window.addEventListener('pointermove', (e) => {
 	if (reduceMotion) return;
-	state.ptrX = Math.max(-1, Math.min(1, (e.clientX / state.w) * 2 - 1));
-	state.ptrY = Math.max(-1, Math.min(1, (e.clientY / state.h) * 2 - 1));
+	state.ptrX = e.clientX;
+	state.ptrY = e.clientY;
+	state.ptrOn = true;
 });
 
 document.addEventListener('pointerout', (e) => {
-	if (!e.relatedTarget) {
-		state.ptrX = 0;
-		state.ptrY = 0;
-	}
+	if (!e.relatedTarget) state.ptrOn = false;
 });
 
 window.addEventListener('keydown', (e) => {
