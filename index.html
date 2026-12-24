@@ -17,23 +17,45 @@
 		--font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
 	}
 	*{box-sizing:border-box}
-	html,body{height:100%}
+	html{height:100%}
 	body{
 		margin:0;
 		background:var(--bg);
 		color:var(--ink);
 		font-family:var(--font-mono);
 		font-size:14px;
-		overflow:hidden;
+		overflow-x:hidden;
 		-webkit-font-smoothing:antialiased;
 	}
 	#field{
+		position:fixed;
+		top:0;
+		left:0;
 		display:block;
 		width:100vw;
 		height:100vh;
+		z-index:0;
+	}
+	.track{
+		height:380vh;
+		pointer-events:none;
+	}
+	.hint{
+		position:fixed;
+		right:clamp(16px,3vw,32px);
+		bottom:clamp(20px,3vw,34px);
+		margin:0;
+		font-size:10px;
+		letter-spacing:0.24em;
+		text-transform:uppercase;
+		color:var(--muted);
+		z-index:2;
+		pointer-events:none;
+		transition:opacity 420ms ease;
 	}
 	.panel{
 		position:fixed;
+		z-index:3;
 		left:clamp(16px,3vw,32px);
 		bottom:clamp(16px,3vw,32px);
 		width:236px;
@@ -175,15 +197,19 @@
 		color:var(--muted);
 		font-variant-numeric:tabular-nums;
 	}
+	.panel{transition:transform 460ms ease,opacity 460ms ease}
 	@media (max-width:560px){
 		input[type=range]{height:36px}
 		.panel{width:calc(100vw - 32px);left:16px;bottom:16px;padding:12px 14px 14px}
 		.control{margin-bottom:8px}
+		body.scrolled .panel{transform:translateY(130%);opacity:0;pointer-events:none}
 	}
 </style>
 </head>
 <body>
-<canvas id="field" aria-label="Animated ASCII scene: a saucer pulses character ripples outward, then lifts and hovers with a beam carrying figures beneath it" role="img"></canvas>
+<canvas id="field" aria-label="Animated ASCII scene: a saucer pulses character ripples outward, then hovers with a beam carrying figures beneath it. Scrolling continues the journey down to a ringed planet and an alien landing site" role="img"></canvas>
+<div class="track" aria-hidden="true"></div>
+<p class="hint" id="hint" aria-hidden="true">scroll</p>
 
 <section class="panel" aria-label="Animation controls">
 	<p class="panel-title">Character field</p>
@@ -234,6 +260,7 @@ const densityOut = document.getElementById('density-out');
 const titleEl = document.getElementById('title');
 const tintEl = document.getElementById('tint');
 const swatchEl = document.getElementById('swatch');
+const hintEl = document.getElementById('hint');
 
 const BG = '#1a1a1a';
 const TARGET_CELLS = 38000;
@@ -339,7 +366,11 @@ const state = {
 	fieldBand: 0.05,
 	streak: null,
 	mask: null,
-	pal: null
+	pal: null,
+	scroll: 0,
+	stars: null,
+	flora: null,
+	surf: null
 };
 
 let cells = null;
@@ -574,8 +605,11 @@ function resize() {
 	}
 
 	cells = { n, r, ang, tex, wm, px, py, maxR, cx, cy };
+	state.surf = new Int16Array(state.cols);
 	buildAtlases();
 	buildTitle();
+	buildStars();
+	buildFlora();
 	metaEl.textContent = state.cols + ' × ' + state.rows + ' characters';
 }
 
@@ -591,6 +625,14 @@ function blit(i, b, at, from, count) {
 	let ci;
 	if (count) ci = (from || 0) + Math.floor(hash(i, frameFlick + 977) * count) % count;
 	else ci = Math.floor(hash(i, frameFlick + 977) * at.maxChars) % at.maxChars;
+	ctx.drawImage(at.sheet, ci * at.cw, level * at.ch, at.cw, at.ch, cells.px[i] - 1, cells.py[i] - 1, at.cw, at.ch);
+}
+
+function blitStill(i, b, at) {
+	const gate = Math.min(0.95, Math.pow(b, 1.2) * frameGain);
+	if (hash(i, 1307) > gate) return;
+	const level = Math.min(LEVELS - 1, Math.floor(Math.pow(b, 1.15) * LEVELS));
+	const ci = Math.floor(hash(i, 977) * at.maxChars) % at.maxChars;
 	ctx.drawImage(at.sheet, ci * at.cw, level * at.ch, at.cw, at.ch, cells.px[i] - 1, cells.py[i] - 1, at.cw, at.ch);
 }
 
@@ -1060,7 +1102,8 @@ function drawTitle() {
 	halo.addColorStop(0, 'rgba(26, 26, 26, 0.82)');
 	halo.addColorStop(0.58, 'rgba(26, 26, 26, 0.72)');
 	halo.addColorStop(1, 'rgba(26, 26, 26, 0)');
-	ctx.globalAlpha = fade;
+	const base = ctx.globalAlpha;
+	ctx.globalAlpha = fade * base;
 	ctx.fillStyle = halo;
 	ctx.fillRect(-1, -1, 2, 2);
 	ctx.restore();
@@ -1084,6 +1127,384 @@ function drawTitle() {
 	}
 }
 
+function ramp(a, b, x) {
+	const q = (x - a) / (b - a);
+	return q < 0 ? 0 : q > 1 ? 1 : q;
+}
+
+function smooth(x) {
+	const q = x < 0 ? 0 : x > 1 ? 1 : x;
+	return q * q * (3 - 2 * q);
+}
+
+function scrollTarget() {
+	const max = document.documentElement.scrollHeight - window.innerHeight;
+	if (max <= 1) return 0;
+	return clamp01(window.scrollY / max);
+}
+
+function sceneWeights() {
+	const s = state.scroll;
+	return {
+		hero: 1 - smooth(ramp(0.06, 0.19, s)),
+		planet: smooth(ramp(0.15, 0.29, s)) * (1 - smooth(ramp(0.54, 0.66, s))),
+		land: smooth(ramp(0.62, 0.78, s))
+	};
+}
+
+function buildStars() {
+	const n = Math.max(40, Math.round((state.w * state.h) / 11000));
+	const total = state.cols * state.rows;
+	const stars = new Array(n);
+	for (let k = 0; k < n; k++) {
+		const i = Math.floor(hash(k + 17, 811) * total);
+		stars[k] = {
+			i,
+			r: Math.floor(i / state.cols),
+			c: i % state.cols,
+			b: 0.4 + 0.6 * hash(k + 17, 977),
+			w: 0.6 + 1.7 * hash(k + 17, 1301),
+			p: hash(k + 17, 1907) * 6.283
+		};
+	}
+	state.stars = stars;
+}
+
+function buildFlora() {
+	const spots = [0.05, 0.11, 0.17, 0.235, 0.29, 0.62, 0.72, 0.785, 0.85, 0.91];
+	const flora = new Array(spots.length);
+	for (let k = 0; k < spots.length; k++) {
+		flora[k] = {
+			u: spots[k] + (hash(k, 4211) - 0.5) * 0.024,
+			hgt: 6 + Math.floor(hash(k, 5227) * 6),
+			half: 3 + Math.floor(hash(k, 6311) * 3),
+			tone: 0.5 + 0.42 * hash(k, 7321)
+		};
+	}
+	state.flora = flora;
+}
+
+function drawStars(surf) {
+	const stars = state.stars;
+	if (!stars) return;
+	const t = state.t;
+	for (let k = 0; k < stars.length; k++) {
+		const st = stars[k];
+		if (surf && st.r >= surf[st.c]) continue;
+		const b = st.b * (0.66 + 0.34 * Math.sin(t * st.w + st.p));
+		if (b < 0.05) continue;
+		blit(st.i, b > 1 ? 1 : b, fieldAtlas);
+	}
+}
+
+function drawOrb(o) {
+	const cx = o.x;
+	const cy = o.y;
+	const R = o.R;
+	if (R < 5) return;
+
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+	const cols = state.cols;
+	const rows = state.rows;
+	const tex = cells.tex;
+	const gain = o.gain;
+	const cosT = Math.cos(o.tilt);
+	const sinT = Math.sin(o.tilt);
+	const A = R * o.ringOut;
+	const B = R * o.ringOut * o.flat;
+	const reach = o.ring ? Math.hypot(A, B) * 1.02 : R * 1.04;
+	const halfH = o.ring ? Math.hypot(A * sinT, B * cosT) * 1.02 : R * 1.04;
+	const x0 = Math.max(0, Math.floor((cx - reach) / cellW));
+	const x1 = Math.min(cols - 1, Math.ceil((cx + reach) / cellW));
+	const y0 = Math.max(0, Math.floor((cy - halfH) / cellH));
+	const y1 = Math.min(rows - 1, Math.ceil((cy + halfH) / cellH));
+
+	const bands = o.bands;
+	const phase = o.phase;
+	const ringIn = o.ringIn;
+
+	for (let y = y0; y <= y1; y++) {
+		const dy = (y + 0.5) * cellH - cy;
+		const ny = dy / R;
+		const lat = ny * (1 + 0.18 * ny * ny);
+		const warp = 0.55 * Math.sin(lat * 2.1 + phase);
+		const b1 = Math.sin(lat * 6.2 * bands + warp) * 0.5 + 0.5;
+		const b2 = Math.sin(lat * 14.7 * bands + warp * 1.8 + 1.2) * 0.5 + 0.5;
+		const shadeRow = (0.62 + 0.42 * b1) * (0.82 + 0.2 * b2);
+		const rowBase = y * cols;
+
+		for (let x = x0; x <= x1; x++) {
+			const i = rowBase + x;
+			const dx = (x + 0.5) * cellW - cx;
+			const nx = dx / R;
+			const d2 = nx * nx + ny * ny;
+			let b = 0;
+			let onDisc = false;
+
+			if (d2 <= 1) {
+				onDisc = true;
+				const nz = Math.sqrt(1 - d2);
+				let lam = nx * -0.44 + ny * -0.5 + nz * 0.746;
+				if (lam < 0) lam = 0;
+				const lw = lam * lam * (1.9 - 0.9 * lam);
+				b = (0.09 + lw) * shadeRow;
+				if (d2 > 0.74) b += (d2 - 0.74) * 0.3;
+				b *= gain;
+			}
+
+			if (o.ring) {
+				const dxr = dx * cosT + dy * sinT;
+				const dyr = -dx * sinT + dy * cosT;
+				const ex = dxr / A;
+				const ey = dyr / B;
+				const rn = Math.sqrt(ex * ex + ey * ey);
+				if (rn >= ringIn && rn <= 1 && !(onDisc && dyr < 0)) {
+					const edge = Math.min(rn - ringIn, 1 - rn);
+					if (edge > 0.004) {
+						const g = hash(((rn - ringIn) * 30) | 0, 29);
+						let rb = (0.42 + 0.78 * g) * (edge < 0.05 ? edge / 0.05 : 1);
+						if (g < 0.22) rb *= 0.28;
+						rb *= (0.62 + 0.5 * tex[i]) * gain * 0.92;
+						if (rb > b) b = rb;
+					}
+				}
+			}
+
+			if (b < 0.022) continue;
+			blitStill(i, b > 1 ? 1 : b, markAtlas);
+		}
+	}
+
+}
+
+function drawPlanet(s) {
+	const w = state.w;
+	const h = state.h;
+	const cap = w * (w <= 560 ? 0.28 : 0.235);
+	const grow = smooth(ramp(0.1, 0.6, s));
+	let R = Math.min(w, h) * 0.235 * (0.6 + 0.92 * grow);
+	if (R > cap) R = cap;
+
+	drawOrb({
+		x: w * 0.5,
+		y: h * 0.5,
+		R,
+		gain: 1,
+		bands: 1,
+		phase: state.t * 0.05,
+		ring: true,
+		ringIn: 0.66,
+		ringOut: 2,
+		flat: 0.3,
+		tilt: -0.34
+	});
+}
+
+function landSurface(u) {
+	let y = 0;
+	y += 0.05 * Math.sin(u * 4.1 + 0.9);
+	y += 0.021 * Math.sin(u * 9.3 + 2.6);
+	y += 0.009 * Math.sin(u * 18.7 + 5.4);
+	y += 0.036 * (noise2(u * 2.6 + 0.5, 0.8) - 0.5);
+	return y;
+}
+
+function drawSaucerAt(sx, sy, S, flare) {
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+	const cols = state.cols;
+	const mask = state.mask;
+	const x0 = Math.max(0, Math.floor((sx - S * 1.05) / cellW));
+	const x1 = Math.min(cols - 1, Math.ceil((sx + S * 1.05) / cellW));
+	const y0 = Math.max(0, Math.floor((sy - S * 0.68) / cellH));
+	const y1 = Math.min(state.rows - 1, Math.ceil((sy + S * 0.3) / cellH));
+
+	for (let y = y0; y <= y1; y++) {
+		const v = ((y + 0.5) * cellH - sy) / S;
+		const rowBase = y * cols;
+		for (let x = x0; x <= x1; x++) {
+			const u = ((x + 0.5) * cellW - sx) / S;
+			mask[rowBase + x] = insideSaucer(u, v) ? 1 : 0;
+		}
+	}
+
+	for (let y = y0; y <= y1; y++) {
+		const v = ((y + 0.5) * cellH - sy) / S;
+		const rowBase = y * cols;
+		for (let x = x0; x <= x1; x++) {
+			const i = rowBase + x;
+			if (!mask[i]) continue;
+			const u = ((x + 0.5) * cellW - sx) / S;
+			const dy = (v - DOME_CY) / DOME_H;
+			const dx = u / DOME_W;
+			const inDome = dx * dx + dy * dy <= 1;
+			let edge = false;
+			if (x > x0 && !mask[i - 1]) edge = true;
+			else if (x < x1 && !mask[i + 1]) edge = true;
+			else if (y > y0 && !mask[i - cols]) edge = true;
+			else if (y < y1 && !mask[i + cols]) edge = true;
+			let b = (edge ? 1 : (inDome ? 0.44 : 0.56)) * flare;
+			if (!edge && inDome) {
+				const q = u / 0.115;
+				const f = q - Math.floor(q);
+				if (f > 0.58 && f < 0.78) b = 0.85 * flare;
+			}
+			blitStill(i, b > 1 ? 1 : b, markAtlas);
+		}
+	}
+}
+
+function drawLandingBeam(sx, top, S, bottom, strength) {
+	if (strength <= 0.01) return;
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+	const cols = state.cols;
+	if (bottom - top < cellH) return;
+	const wTop = S * 0.24;
+	const wBot = S * 0.66;
+	const y0 = Math.max(0, Math.floor(top / cellH));
+	const y1 = Math.min(state.rows - 1, Math.ceil(bottom / cellH));
+
+	for (let y = y0; y <= y1; y++) {
+		const py = (y + 0.5) * cellH;
+		const q = clamp01((py - top) / (bottom - top));
+		const hw = wTop + (wBot - wTop) * q;
+		const x0 = Math.max(0, Math.floor((sx - hw) / cellW));
+		const x1 = Math.min(cols - 1, Math.ceil((sx + hw) / cellW));
+		for (let x = x0; x <= x1; x++) {
+			const d = Math.abs((x + 0.5) * cellW - sx) / hw;
+			if (d > 1) continue;
+			let b = (0.3 + 0.22 * (1 - d)) * strength;
+			if (d > 0.86) b = 0.9 * strength;
+			b *= 0.72 + 0.28 * state.streak[x];
+			if (b < 0.03) continue;
+			blit(y * cols + x, b > 1 ? 1 : b, beamAtlas);
+		}
+	}
+}
+
+function drawLanding(s) {
+	const w = state.w;
+	const h = state.h;
+	const cols = state.cols;
+	const rows = state.rows;
+	const cellW = state.cellW;
+	const cellH = state.cellH;
+	const t = state.t;
+	const tex = cells.tex;
+	const surf = state.surf;
+	if (!surf) return;
+
+	const hy = h * (1.22 - 0.62 * smooth(ramp(0.52, 0.80, s)));
+	for (let x = 0; x < cols; x++) {
+		surf[x] = Math.floor((hy - landSurface((x + 0.5) / cols) * h) / cellH);
+	}
+
+	drawStars(surf);
+
+	const S = Math.min(w, h) * 0.13;
+	const gY = hy - landSurface(0.5) * h;
+	const restY = gY - S * 0.26;
+	const dp = smooth(ramp(0.66, 0.96, s));
+	const sx = w * 0.5 + (1 - dp) * Math.sin(s * 7) * S * 0.8;
+	const sy = lerp(-S * 2.2, restY, dp) + Math.sin(t * 1.5) * S * 0.03 * dp;
+	const beamS = smooth(ramp(0.68, 0.78, s)) * (1 - smooth(ramp(0.86, 0.95, s)));
+	const clrX = S * 1.25;
+	const clrY = S * 0.78;
+	const clrCy = sy + S * 0.12;
+	const clrX0 = Math.max(0, Math.floor((sx - clrX) / cellW));
+	const clrX1 = Math.min(cols - 1, Math.ceil((sx + clrX) / cellW));
+	const clrY0 = Math.max(0, Math.floor((clrCy - clrY) / cellH));
+	const clrY1 = Math.min(rows - 1, Math.ceil((clrCy + clrY) / cellH));
+
+	drawOrb({
+		x: w * 0.74,
+		y: hy - h * 0.3,
+		R: Math.min(w, h) * 0.075,
+		gain: 0.82,
+		bands: 1.4,
+		phase: 1.3,
+		ring: true,
+		ringIn: 0.66,
+		ringOut: 2,
+		flat: 0.34,
+		tilt: -0.4
+	});
+
+	for (let x = 0; x < cols; x++) {
+		const sr = surf[x];
+		if (sr >= rows) continue;
+		const sy = sr * cellH;
+		const top = sr < 0 ? 0 : sr;
+		const span = h - sy;
+		if (span < cellH) continue;
+		const inCol = x >= clrX0 && x <= clrX1;
+		const cdx = ((x + 0.5) * cellW - sx) / clrX;
+		const cd2 = cdx * cdx;
+		for (let y = top; y < rows; y++) {
+			const i = y * cols + x;
+			const py = (y + 0.5) * cellH;
+			let b = 0.6 - 1.15 * ((py - sy) / span);
+			if (b <= 0.02) continue;
+			b *= 0.52 + 0.8 * tex[i];
+			if (py - sy < cellH * 1.3) b += 0.32;
+			if (inCol && y >= clrY0 && y <= clrY1) {
+				const cdy = (py - clrCy) / clrY;
+				if (cd2 + cdy * cdy < 1) b *= 0.16;
+			}
+			blitStill(i, b > 1 ? 1 : b, markAtlas);
+		}
+	}
+
+	const flora = state.flora;
+	if (flora) {
+		for (let k = 0; k < flora.length; k++) {
+			const f = flora[k];
+			const c0 = Math.round(f.u * cols);
+			if (c0 < 2 || c0 > cols - 3) continue;
+			const base = surf[c0];
+			if (base < 0 || base >= rows) continue;
+			for (let r = 1; r <= f.hgt; r++) {
+				const y = base - f.hgt + r;
+				if (y < 0) continue;
+				const q = r / f.hgt;
+				const half = Math.round(f.half * Math.pow(q, 0.7));
+				const rowBase = y * cols;
+				for (let c = c0 - half; c <= c0 + half; c++) {
+					if (c < 0 || c >= cols) continue;
+					blitStill(rowBase + c, f.tone, markAtlas);
+				}
+			}
+		}
+	}
+
+	const homes = [0.35, 0.67];
+	for (let k = 0; k < homes.length; k++) {
+		const c0 = Math.round(homes[k] * cols);
+		if (c0 < 4 || c0 > cols - 5) continue;
+		const base = surf[c0];
+		if (base < 0 || base >= rows) continue;
+		for (let r = 1; r <= 5; r++) {
+			const y = base - r;
+			if (y < 0) break;
+			const q = r / 5.5;
+			const half = Math.round(7 * Math.sqrt(Math.max(0, 1 - q * q)));
+			const rowBase = y * cols;
+			for (let c = c0 - half; c <= c0 + half; c++) {
+				if (c < 0 || c >= cols) continue;
+				blitStill(rowBase + c, 0.78, markAtlas);
+			}
+		}
+		if (base - 2 >= 0) {
+			blit((base - 2) * cols + c0, 0.84 + 0.14 * Math.sin(t * 5.3 + k * 2.1), beamAtlas);
+		}
+	}
+
+	drawLandingBeam(sx, sy + S * 0.16, S, gY, beamS);
+	drawSaucerAt(sx, sy, S, 1);
+}
+
 function drawFrame() {
 	const dpr = state.dpr;
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1095,11 +1516,32 @@ function drawFrame() {
 	ctx.imageSmoothingEnabled = false;
 	frameGain = 0.5 + state.density * 1.25;
 	frameFlick = Math.floor(state.t * 12);
-	frameOcc = title ? titleFade() : 0;
+	frameOcc = 0;
 
-	drawRings();
-	drawScene();
-	drawTitle();
+	const wts = sceneWeights();
+
+	if (wts.hero > 0.004) {
+		ctx.globalAlpha = wts.hero;
+		frameOcc = title ? titleFade() : 0;
+		drawRings();
+		drawScene();
+		drawTitle();
+	}
+
+	if (wts.planet > 0.004) {
+		ctx.globalAlpha = wts.planet;
+		frameOcc = 0;
+		drawPlanet(state.scroll);
+	}
+
+	if (wts.land > 0.004) {
+		ctx.globalAlpha = wts.land;
+		frameOcc = 0;
+		drawLanding(state.scroll);
+	}
+
+	frameOcc = 0;
+	ctx.globalAlpha = 1;
 }
 
 let last = performance.now();
@@ -1107,6 +1549,9 @@ let last = performance.now();
 function loop(now) {
 	const dt = Math.min(0.05, (now - last) / 1000);
 	last = now;
+	const sTarget = scrollTarget();
+	if (reduceMotion) state.scroll = sTarget;
+	else state.scroll += (sTarget - state.scroll) * (1 - Math.exp(-dt * 8));
 	if (!state.paused) {
 		state.t += dt;
 		if (state.phase === 'intro' && state.t >= INTRO_END) {
@@ -1237,8 +1682,24 @@ replayEl.addEventListener('click', () => {
 	state.paused = false;
 	toggleEl.textContent = 'Pause';
 	toggleEl.setAttribute('aria-pressed', 'false');
+	window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
 	drawFrame();
 });
+
+let hintOn = true;
+let panelAway = false;
+window.addEventListener('scroll', () => {
+	const on = window.scrollY < 32;
+	if (on !== hintOn) {
+		hintOn = on;
+		hintEl.style.opacity = on ? '1' : '0';
+	}
+	const away = window.scrollY > 80;
+	if (away !== panelAway) {
+		panelAway = away;
+		document.body.classList.toggle('scrolled', away);
+	}
+}, { passive: true });
 
 window.addEventListener('pointermove', (e) => {
 	if (reduceMotion) return;
@@ -1265,6 +1726,16 @@ window.addEventListener('keydown', (e) => {
 	}
 });
 
+let scrollRaf = 0;
+function redrawScroll() {
+	if (scrollRaf) return;
+	scrollRaf = requestAnimationFrame(() => {
+		scrollRaf = 0;
+		state.scroll = scrollTarget();
+		drawFrame();
+	});
+}
+
 let resizeTimer = null;
 window.addEventListener('resize', () => {
 	if (resizeTimer) clearTimeout(resizeTimer);
@@ -1286,6 +1757,7 @@ document.fonts.ready.then(() => {
 		toggleEl.textContent = 'Play';
 		toggleEl.setAttribute('aria-pressed', 'true');
 		drawFrame();
+		window.addEventListener('scroll', redrawScroll, { passive: true });
 	} else {
 		requestAnimationFrame(loop);
 	}
