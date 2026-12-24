@@ -368,6 +368,13 @@ const state = {
 	mask: null,
 	pal: null,
 	scroll: 0,
+	orbit: { yaw: 0, bank: 0.305, vYaw: 0, vBank: 0, drag: false, lastX: 0, lastY: 0, lastT: 0 },
+	landX: 0,
+	landY: 0,
+	landVX: 0,
+	landVY: 0,
+	landRestY: 0,
+	landGroundY: 0,
 	stars: null,
 	flora: null,
 	surf: null
@@ -378,6 +385,14 @@ let fieldAtlas = null;
 let markAtlas = null;
 let beamAtlas = null;
 let peopleAtlas = null;
+let orbAtlas = null;
+let ringAtlas = null;
+let landAtlas = null;
+let ridgeAtlas = null;
+let peakAtlas = null;
+let treeAtlas = null;
+let barnAtlas = null;
+let roofAtlas = null;
 let title = null;
 let frameGain = 1;
 let frameFlick = 0;
@@ -491,7 +506,15 @@ function palettesFor(hue, sat) {
 		field: [hslToRgb(hue + 10, 0.22 * sat, 0.19), hslToRgb(hue + 10, 0.16 * sat, 0.7)],
 		saucer: [hslToRgb(hue, 0.43 * sat, 0.29), hslToRgb(hue, 0.79 * sat, 0.91)],
 		beam: [hslToRgb(hue + 22, 0.54 * sat, 0.22), hslToRgb(hue + 22, 0.69 * sat, 0.74)],
-		fig: [hslToRgb(hue - 132, 0.23 * sat, 0.29), hslToRgb(hue - 132, 0.73 * sat, 0.87)]
+		fig: [hslToRgb(hue - 132, 0.23 * sat, 0.29), hslToRgb(hue - 132, 0.73 * sat, 0.87)],
+		orb: [hslToRgb(hue + 34, 0.46 * sat, 0.23), hslToRgb(hue + 34, 0.62 * sat, 0.9)],
+		ring: [hslToRgb(hue + 152, 0.4 * sat, 0.25), hslToRgb(hue + 152, 0.52 * sat, 0.82)],
+		land: [hslToRgb(hue - 34, 0.3 * sat, 0.23), hslToRgb(hue - 34, 0.28 * sat, 0.88)],
+		ridge: [hslToRgb(hue - 10, 0.26 * sat, 0.23), hslToRgb(hue - 10, 0.22 * sat, 0.7)],
+		peak: [hslToRgb(hue + 46, 0.32 * sat, 0.23), hslToRgb(hue + 46, 0.36 * sat, 0.64)],
+		tree: [hslToRgb(hue - 58, 0.34 * sat, 0.22), hslToRgb(hue - 58, 0.4 * sat, 0.78)],
+		build: [hslToRgb(hue + 40, 0.34 * sat, 0.24), hslToRgb(hue + 40, 0.44 * sat, 0.9)],
+		roof: [hslToRgb(hue + 190, 0.44 * sat, 0.26), hslToRgb(hue + 190, 0.52 * sat, 0.84)]
 	};
 }
 
@@ -532,6 +555,14 @@ function buildAtlases() {
 	markAtlas = buildAtlas(pal.saucer[0], pal.saucer[1]);
 	beamAtlas = buildAtlas(pal.beam[0], pal.beam[1]);
 	peopleAtlas = buildAtlas(pal.fig[0], pal.fig[1]);
+	orbAtlas = buildAtlas(pal.orb[0], pal.orb[1]);
+	ringAtlas = buildAtlas(pal.ring[0], pal.ring[1]);
+	landAtlas = buildAtlas(pal.land[0], pal.land[1]);
+	ridgeAtlas = buildAtlas(pal.ridge[0], pal.ridge[1]);
+	peakAtlas = buildAtlas(pal.peak[0], pal.peak[1]);
+	treeAtlas = buildAtlas(pal.tree[0], pal.tree[1]);
+	barnAtlas = buildAtlas(pal.build[0], pal.build[1]);
+	roofAtlas = buildAtlas(pal.roof[0], pal.roof[1]);
 }
 
 function resize() {
@@ -1171,7 +1202,7 @@ function buildStars() {
 }
 
 function buildFlora() {
-	const spots = [0.05, 0.11, 0.17, 0.235, 0.29, 0.62, 0.72, 0.785, 0.85, 0.91];
+	const spots = [0.05, 0.105, 0.165, 0.3, 0.62, 0.715, 0.775, 0.845, 0.905];
 	const flora = new Array(spots.length);
 	for (let k = 0; k < spots.length; k++) {
 		flora[k] = {
@@ -1209,29 +1240,38 @@ function drawOrb(o) {
 	const rows = state.rows;
 	const tex = cells.tex;
 	const gain = o.gain;
-	const cosT = Math.cos(o.tilt);
-	const sinT = Math.sin(o.tilt);
-	const A = R * o.ringOut;
-	const B = R * o.ringOut * o.flat;
-	const reach = o.ring ? Math.hypot(A, B) * 1.02 : R * 1.04;
-	const halfH = o.ring ? Math.hypot(A * sinT, B * cosT) * 1.02 : R * 1.04;
-	const x0 = Math.max(0, Math.floor((cx - reach) / cellW));
-	const x1 = Math.min(cols - 1, Math.ceil((cx + reach) / cellW));
+	const at = o.at || markAtlas;
+	const rat = o.rat || at;
+	const roll = o.roll || 0;
+	const bank = o.bank || 0;
+	const spin = o.spin || 0;
+	const cr = Math.cos(roll);
+	const sr = Math.sin(roll);
+	const cb = Math.cos(bank);
+	const sb = Math.sin(bank);
+	const ringIn = o.ringIn;
+	const ringOut = o.ringOut;
+	const ringOn = o.ring && Math.abs(sb) > 0.02;
+	const ringK = ringOn ? cb / sb : 0;
+
+	let halfW = R * 1.04;
+	let halfH = R * 1.04;
+	if (ringOn) {
+		halfW = R * ringOut * Math.hypot(cr, sr * sb) * 1.04;
+		halfH = R * ringOut * Math.hypot(sr, cr * sb) * 1.04;
+	}
+
+	const x0 = Math.max(0, Math.floor((cx - halfW) / cellW));
+	const x1 = Math.min(cols - 1, Math.ceil((cx + halfW) / cellW));
 	const y0 = Math.max(0, Math.floor((cy - halfH) / cellH));
 	const y1 = Math.min(rows - 1, Math.ceil((cy + halfH) / cellH));
 
 	const bands = o.bands;
 	const phase = o.phase;
-	const ringIn = o.ringIn;
 
 	for (let y = y0; y <= y1; y++) {
 		const dy = (y + 0.5) * cellH - cy;
-		const ny = dy / R;
-		const lat = ny * (1 + 0.18 * ny * ny);
-		const warp = 0.55 * Math.sin(lat * 2.1 + phase);
-		const b1 = Math.sin(lat * 6.2 * bands + warp) * 0.5 + 0.5;
-		const b2 = Math.sin(lat * 14.7 * bands + warp * 1.8 + 1.2) * 0.5 + 0.5;
-		const shadeRow = (0.62 + 0.42 * b1) * (0.82 + 0.2 * b2);
+		const ny = -dy / R;
 		const rowBase = y * cols;
 
 		for (let x = x0; x <= x1; x++) {
@@ -1240,64 +1280,90 @@ function drawOrb(o) {
 			const nx = dx / R;
 			const d2 = nx * nx + ny * ny;
 			let b = 0;
+			let use = at;
 			let onDisc = false;
+			let discZ = 0;
 
 			if (d2 <= 1) {
 				onDisc = true;
 				const nz = Math.sqrt(1 - d2);
-				let lam = nx * -0.44 + ny * -0.5 + nz * 0.746;
+				discZ = nz;
+				let lam = nx * -0.44 + ny * 0.5 + nz * 0.746;
 				if (lam < 0) lam = 0;
 				const lw = lam * lam * (1.9 - 0.9 * lam);
-				b = (0.09 + lw) * shadeRow;
+
+				const xr = cr * nx + sr * ny;
+				const yr = -sr * nx + cr * ny;
+				const ox = xr;
+				const oy = cb * yr + sb * nz;
+				const oz = -sb * yr + cb * nz;
+				let lat = oy > 1 ? 1 : oy < -1 ? -1 : oy;
+				lat = Math.asin(lat);
+				const lon = Math.atan2(oz, ox) + spin;
+				const lonN = noise2(Math.cos(lon) * 1.3 + 4.1, Math.sin(lon) * 1.3 + 9.3);
+				const spot = 0.92 + 0.16 * lonN;
+				const warp = 0.55 * Math.sin(lat * 2.1 + phase) + 0.34 * Math.sin(lon * 2 + lat * 1.4);
+				const b1 = Math.sin(lat * 6.2 * bands + warp) * 0.5 + 0.5;
+				const b2 = Math.sin(lat * 14.7 * bands + warp * 1.8 + 1.2) * 0.5 + 0.5;
+				const shadeRow = (0.55 + 0.5 * b1) * (0.85 + 0.18 * b2);
+
+				b = (0.09 + lw) * shadeRow * spot;
 				if (d2 > 0.74) b += (d2 - 0.74) * 0.3;
 				b *= gain;
 			}
 
-			if (o.ring) {
-				const dxr = dx * cosT + dy * sinT;
-				const dyr = -dx * sinT + dy * cosT;
-				const ex = dxr / A;
-				const ey = dyr / B;
-				const rn = Math.sqrt(ex * ex + ey * ey);
-				if (rn >= ringIn && rn <= 1 && !(onDisc && dyr < 0)) {
-					const edge = Math.min(rn - ringIn, 1 - rn);
+			if (ringOn) {
+				const xr = cr * nx + sr * ny;
+				const yr = -sr * nx + cr * ny;
+				const t = -yr * ringK;
+				const pr = Math.hypot(xr, -sb * yr + cb * t) / ringOut;
+				if (pr >= ringIn && pr <= 1 && !(onDisc && t < discZ)) {
+					const edge = Math.min(pr - ringIn, 1 - pr);
 					if (edge > 0.004) {
-						const g = hash(((rn - ringIn) * 30) | 0, 29);
+						const g = hash(((pr - ringIn) * 30) | 0, 29);
 						let rb = (0.42 + 0.78 * g) * (edge < 0.05 ? edge / 0.05 : 1);
 						if (g < 0.22) rb *= 0.28;
 						rb *= (0.62 + 0.5 * tex[i]) * gain * 0.92;
-						if (rb > b) b = rb;
+						if (rb > b) {
+							b = rb;
+							use = rat;
+						}
 					}
 				}
 			}
 
 			if (b < 0.022) continue;
-			blitStill(i, b > 1 ? 1 : b, markAtlas);
+			blitStill(i, b > 1 ? 1 : b, use);
 		}
 	}
 
 }
 
-function drawPlanet(s) {
+function planetRadius(s) {
 	const w = state.w;
-	const h = state.h;
 	const cap = w * (w <= 560 ? 0.28 : 0.235);
 	const grow = smooth(ramp(0.1, 0.6, s));
-	let R = Math.min(w, h) * 0.235 * (0.6 + 0.92 * grow);
+	let R = Math.min(w, state.h) * 0.235 * (0.6 + 0.92 * grow);
 	if (R > cap) R = cap;
+	return R;
+}
 
+function drawPlanet(s) {
 	drawOrb({
-		x: w * 0.5,
-		y: h * 0.5,
-		R,
+		x: state.w * 0.5,
+		y: state.h * 0.5,
+		R: planetRadius(s),
 		gain: 1,
 		bands: 1,
 		phase: state.t * 0.05,
+		spin: state.orbit.yaw,
+		bank: state.orbit.bank,
+		roll: -0.34,
 		ring: true,
 		ringIn: 0.66,
 		ringOut: 2,
-		flat: 0.3,
-		tilt: -0.34
+		at: orbAtlas,
+		rat: ringAtlas
 	});
 }
 
@@ -1308,6 +1374,91 @@ function landSurface(u) {
 	y += 0.009 * Math.sin(u * 18.7 + 5.4);
 	y += 0.036 * (noise2(u * 2.6 + 0.5, 0.8) - 0.5);
 	return y;
+}
+
+function ridgeAt(u, seed) {
+	const a = noise2(u * 5.2 + seed, seed * 2.7);
+	const b = noise2(u * 12.5 + seed * 3.1, seed * 1.9);
+	const ra = 1 - Math.abs(a * 2 - 1);
+	const rb = 1 - Math.abs(b * 2 - 1);
+	return ra * ra * 0.72 + rb * rb * 0.36;
+}
+
+function drawRidge(hy, atlas, seed, scale, gain) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const cellH = state.cellH;
+	const h = state.h;
+	const tex = cells.tex;
+	for (let x = 0; x < cols; x++) {
+		const top = hy - h * scale * ridgeAt((x + 0.5) / cols, seed);
+		const y0 = Math.max(0, Math.floor(top / cellH));
+		const y1 = Math.min(rows - 1, Math.ceil(hy / cellH));
+		const span = Math.max(cellH, hy - top);
+		for (let y = y0; y <= y1; y++) {
+			const py = (y + 0.5) * cellH;
+			const i = y * cols + x;
+			const q = (py - top) / span;
+			let b = gain * (0.5 - 0.3 * q);
+			if (py - top < cellH * 1.2) b += 0.22;
+			b *= 0.55 + 0.7 * tex[i];
+			if (b < 0.03) continue;
+			blitStill(i, b > 1 ? 1 : b, atlas);
+		}
+	}
+}
+
+function drawBarn(u) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const surf = state.surf;
+	const c0 = Math.round(u * cols);
+	if (c0 < 9 || c0 > cols - 10) return;
+	const base = surf[c0];
+	if (base < 14 || base >= rows) return;
+	for (let r = 1; r <= 12; r++) {
+		const y = base - r;
+		const rowBase = y * cols;
+		const roof = r > 7;
+		const half = roof ? 11 - (r - 8) * 2 : 8;
+		const at = roof ? roofAtlas : barnAtlas;
+		for (let c = c0 - half; c <= c0 + half; c++) {
+			if (c < 0 || c >= cols) continue;
+			const i = rowBase + c;
+			const ac = Math.abs(c - c0);
+			let b = roof ? (r === 12 ? 0.98 : 0.84) : 0.86;
+			if (!roof && r <= 3 && ac <= 2) b = 0.16;
+			if (!roof && r === 7 && ac <= 1) b = 0.96;
+			if (ac === half || r === 1) b *= 0.3;
+			b *= 0.86 + 0.2 * hash(i, 617);
+			blitStill(i, b > 1 ? 1 : b, at);
+		}
+	}
+}
+
+function drawSilo(u) {
+	const cols = state.cols;
+	const rows = state.rows;
+	const surf = state.surf;
+	const c0 = Math.round(u * cols);
+	if (c0 < 4 || c0 > cols - 5) return;
+	const base = surf[c0];
+	if (base < 13 || base >= rows) return;
+	for (let r = 1; r <= 11; r++) {
+		const y = base - r;
+		const rowBase = y * cols;
+		const cap = r >= 10;
+		const half = r === 11 ? 1 : 3;
+		const at = cap ? roofAtlas : barnAtlas;
+		for (let c = c0 - half; c <= c0 + half; c++) {
+			if (c < 0 || c >= cols) continue;
+			const i = rowBase + c;
+			let b = cap ? 0.9 : 0.7;
+			if (!cap && (c === c0 - 3 || c === c0 + 3)) b = 0.88;
+			b *= 0.88 + 0.16 * hash(i, 733);
+			blitStill(i, b > 1 ? 1 : b, at);
+		}
+	}
 }
 
 function drawSaucerAt(sx, sy, S, flare) {
@@ -1402,14 +1553,26 @@ function drawLanding(s) {
 	}
 
 	drawStars(surf);
+	drawRidge(hy, peakAtlas, 4.7, 0.135, 0.62);
+	drawRidge(hy, ridgeAtlas, 11.3, 0.075, 0.82);
 
 	const S = Math.min(w, h) * 0.13;
 	const gY = hy - landSurface(0.5) * h;
 	const restY = gY - S * 0.26;
 	const dp = smooth(ramp(0.66, 0.96, s));
-	const sx = w * 0.5 + (1 - dp) * Math.sin(s * 7) * S * 0.8;
-	const sy = lerp(-S * 2.2, restY, dp) + Math.sin(t * 1.5) * S * 0.03 * dp;
+	const hover = smooth(ramp(0.94, 0.99, s));
+	let sx = w * 0.5 + (1 - dp) * Math.sin(s * 7) * S * 0.8 + state.landX * hover;
+	let sy = lerp(-S * 2.2, restY, dp) + Math.sin(t * 1.5) * S * 0.03 * dp + state.landY * hover;
+	const gYat = hy - landSurface(clamp01(sx / w)) * h;
+	if (sy > gYat - S * 0.2) sy = gYat - S * 0.2;
+	if (sx < S * 0.8) sx = S * 0.8;
+	if (sx > w - S * 0.8) sx = w - S * 0.8;
+	state.landRestY = restY;
+	state.landGroundY = gYat - S * 0.9;
 	const beamS = smooth(ramp(0.68, 0.78, s)) * (1 - smooth(ramp(0.86, 0.95, s)));
+	const above = (gYat - sy) / S;
+	const hoverBeam = hover * clamp01((above - 0.5) / 1.1) * 0.62;
+	const beam = Math.max(beamS, hoverBeam);
 	const clrX = S * 1.25;
 	const clrY = S * 0.78;
 	const clrCy = sy + S * 0.12;
@@ -1425,11 +1588,14 @@ function drawLanding(s) {
 		gain: 0.82,
 		bands: 1.4,
 		phase: 1.3,
+		spin: t * 0.04,
+		bank: 0.347,
+		roll: -0.4,
 		ring: true,
 		ringIn: 0.66,
 		ringOut: 2,
-		flat: 0.34,
-		tilt: -0.4
+		at: orbAtlas,
+		rat: ringAtlas
 	});
 
 	for (let x = 0; x < cols; x++) {
@@ -1453,7 +1619,7 @@ function drawLanding(s) {
 				const cdy = (py - clrCy) / clrY;
 				if (cd2 + cdy * cdy < 1) b *= 0.16;
 			}
-			blitStill(i, b > 1 ? 1 : b, markAtlas);
+			blitStill(i, b > 1 ? 1 : b, landAtlas);
 		}
 	}
 
@@ -1473,7 +1639,7 @@ function drawLanding(s) {
 				const rowBase = y * cols;
 				for (let c = c0 - half; c <= c0 + half; c++) {
 					if (c < 0 || c >= cols) continue;
-					blitStill(rowBase + c, f.tone, markAtlas);
+					blitStill(rowBase + c, f.tone, treeAtlas);
 				}
 			}
 		}
@@ -1493,7 +1659,7 @@ function drawLanding(s) {
 			const rowBase = y * cols;
 			for (let c = c0 - half; c <= c0 + half; c++) {
 				if (c < 0 || c >= cols) continue;
-				blitStill(rowBase + c, 0.78, markAtlas);
+				blitStill(rowBase + c, 0.78, barnAtlas);
 			}
 		}
 		if (base - 2 >= 0) {
@@ -1501,7 +1667,10 @@ function drawLanding(s) {
 		}
 	}
 
-	drawLandingBeam(sx, sy + S * 0.16, S, gY, beamS);
+	drawBarn(0.235);
+	drawSilo(0.275);
+
+	drawLandingBeam(sx, sy + S * 0.16, S, gYat, beam);
 	drawSaucerAt(sx, sy, S, 1);
 }
 
@@ -1585,6 +1754,27 @@ function loop(now) {
 			q.x += q.vx * dt;
 			q.y += q.vy * dt;
 		}
+
+		const o = state.orbit;
+		if (!o.drag) {
+			o.yaw += o.vYaw * dt;
+			o.bank = Math.max(-1.45, Math.min(1.45, o.bank + o.vBank * dt));
+			o.vYaw *= Math.exp(-dt * 3.6);
+			o.vBank *= Math.exp(-dt * 3.6);
+		}
+		o.yaw += dt * 0.05;
+
+		const hoverK = smooth(ramp(0.94, 0.99, state.scroll));
+		let lx = 0;
+		let ly = 0;
+		if (state.ptrOn && hoverK > 0.5) {
+			lx = state.ptrX - state.w * 0.5;
+			ly = Math.min(state.ptrY, state.landGroundY) - state.landRestY;
+		}
+		state.landVX += ((lx - state.landX) * 18 - state.landVX * 6.8) * dt;
+		state.landVY += ((ly - state.landY) * 18 - state.landVY * 6.8) * dt;
+		state.landX += state.landVX * dt;
+		state.landY += state.landVY * dt;
 
 		if (state.abduct >= 0 && state.t - state.abduct > 3.4) state.abduct = -1;
 	}
@@ -1700,6 +1890,58 @@ window.addEventListener('scroll', () => {
 		document.body.classList.toggle('scrolled', away);
 	}
 }, { passive: true });
+
+function planetPick(e) {
+	if (sceneWeights().planet < 0.35) return false;
+	const R = planetRadius(state.scroll);
+	if (R < 8) return false;
+	const dx = e.clientX - state.w * 0.5;
+	const dy = e.clientY - state.h * 0.5;
+	return dx * dx + dy * dy <= R * R * 1.06;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+	if (e.pointerType === 'touch') return;
+	if (!planetPick(e)) return;
+	const o = state.orbit;
+	o.drag = true;
+	o.lastX = e.clientX;
+	o.lastY = e.clientY;
+	o.lastT = performance.now();
+	o.vYaw = 0;
+	o.vBank = 0;
+	canvas.setPointerCapture(e.pointerId);
+	canvas.style.cursor = 'grabbing';
+});
+
+canvas.addEventListener('pointermove', (e) => {
+	const o = state.orbit;
+	if (!o.drag) {
+		canvas.style.cursor = planetPick(e) ? 'grab' : '';
+		return;
+	}
+	const now = performance.now();
+	const span = Math.max(0.008, (now - o.lastT) / 1000);
+	const dx = (e.clientX - o.lastX) * 0.0072;
+	const dy = (e.clientY - o.lastY) * 0.0072;
+	o.yaw += dx;
+	o.bank = Math.max(-1.45, Math.min(1.45, o.bank + dy));
+	o.vYaw = Math.max(-3.2, Math.min(3.2, dx / span));
+	o.vBank = Math.max(-3.2, Math.min(3.2, dy / span));
+	o.lastX = e.clientX;
+	o.lastY = e.clientY;
+	o.lastT = now;
+});
+
+function endOrbit(e) {
+	const o = state.orbit;
+	if (!o.drag) return;
+	o.drag = false;
+	canvas.style.cursor = planetPick(e) ? 'grab' : '';
+}
+
+canvas.addEventListener('pointerup', endOrbit);
+canvas.addEventListener('pointercancel', endOrbit);
 
 window.addEventListener('pointermove', (e) => {
 	if (reduceMotion) return;
