@@ -333,6 +333,8 @@ const state = {
 	ptrX: 0,
 	ptrY: 0,
 	ptrOn: false,
+	ppl: PEOPLE.map(() => ({ x: 0, y: 0, vx: 0, vy: 0 })),
+	abduct: -1,
 	fieldInner: 0.2,
 	fieldBand: 0.05,
 	streak: null,
@@ -694,18 +696,42 @@ function sceneAnchor() {
 }
 
 function drawPeople(a, p, S) {
-	const alpha = clamp01((p - 0.5) / 0.5);
-	if (alpha <= 0.01) return;
+	const base = clamp01((p - 0.5) / 0.5);
+	if (base <= 0.01) return;
+
+	const ab = state.abduct < 0 ? -1 : state.t - state.abduct;
 
 	for (let k = 0; k < PEOPLE.length; k++) {
 		const person = PEOPLE[k];
 		const mask = FIGURES[person.mask];
 		const rows = mask.length;
 		const cols = mask[0].length;
-		const drift = Math.sin(state.t * 0.62 + person.phase) * 0.03 + Math.sin(state.t * 1.7 + person.phase * 2.1) * 0.011;
-		const sway = Math.sin(state.t * 0.47 + person.phase * 2.7) * 0.017;
-		const ox = Math.round((a.x + (person.u + sway) * S) / state.cellW) - (cols >> 1);
-		const oy = Math.round((a.y + (person.v + drift) * S) / state.cellH) - (rows >> 1);
+
+		const wanderU = Math.sin(state.t * 0.44 + person.phase) * 0.095 + Math.sin(state.t * 0.79 + person.phase * 2.3) * 0.045;
+		const wanderV = Math.sin(state.t * 0.33 + person.phase * 1.7) * 0.06 + Math.sin(state.t * 0.62 + person.phase * 0.6) * 0.026;
+
+		let u = person.u + wanderU + state.ppl[k].x;
+		let v = person.v + wanderV + state.ppl[k].y;
+		let lift = 0;
+
+		if (ab >= 0) {
+			const rise = clamp01((ab - k * 0.3) / 1.25);
+			const back = clamp01((ab - 1.9 - k * 0.12) / 1.0);
+			const d = rise * (1 - back);
+			lift = d * d * (3 - 2 * d);
+			v = lerp(v, 0.28, lift);
+		}
+
+		const hw = (BEAM_HW0 + BEAM_SLOPE * (Math.max(v, BEAM_TOP) - BEAM_TOP)) * 0.68;
+		if (u > hw) u = hw;
+		if (u < -hw) u = -hw;
+
+		let alpha = base;
+		if (lift > 0) alpha *= 1 - clamp01((lift - 0.6) / 0.4);
+		if (alpha <= 0.01) continue;
+
+		const ox = Math.round((a.x + u * S) / state.cellW) - (cols >> 1);
+		const oy = Math.round((a.y + v * S) / state.cellH) - (rows >> 1);
 
 		for (let r = 0; r < rows; r++) {
 			const ty = oy + r;
@@ -726,7 +752,9 @@ function drawScene() {
 	const S = state.sceneS * sceneZoom();
 	const a = sceneAnchor();
 	const beamP = a.p > 0.35 ? clamp01((a.p - 0.35) / 0.65) : 0;
-	const shade = 0.82 + 0.18 * Math.sin(state.t * 6.1) + 0.08 * Math.sin(state.t * 2.3 + 0.9);
+	let flare = 1;
+	if (state.abduct >= 0) flare = 1 + Math.exp(-(state.t - state.abduct) * 2.0);
+	const shade = (0.82 + 0.18 * Math.sin(state.t * 6.1) + 0.08 * Math.sin(state.t * 2.3 + 0.9)) * flare;
 	const bottomV = beamP > 0.001 ? 3.3 : 0.34;
 	const cols = state.cols;
 	const cellW = state.cellW;
@@ -771,12 +799,12 @@ function drawScene() {
 				else if (x < x1 && !mask[i + 1]) edge = true;
 				else if (y > y0 && !mask[i - cols]) edge = true;
 				else if (y < y1 && !mask[i + cols]) edge = true;
-				b = edge ? 1 : (inDome ? 0.32 : 0.46);
+				b = (edge ? 1 : (inDome ? 0.32 : 0.46)) * flare;
 
 				if (!edge && inDome) {
 					const q = u / 0.115;
 					const f = q - Math.floor(q);
-					if (f > 0.58 && f < 0.78) b = 0.85;
+					if (f > 0.58 && f < 0.78) b = 0.85 * flare;
 				}
 			}
 
@@ -1099,6 +1127,21 @@ function loop(now) {
 		state.panVY += ((ty - state.panY) * 18 - state.panVY * 6.8) * dt;
 		state.panX += state.panVX * dt;
 		state.panY += state.panVY * dt;
+
+		const su = state.panVX / state.sceneS;
+		const sv = state.panVY / state.sceneS;
+		for (let i = 0; i < state.ppl.length; i++) {
+			const q = state.ppl[i];
+			const g = 0.014 + 0.006 * i;
+			const px = Math.max(-0.16, Math.min(0.16, -su * g));
+			const py = Math.max(-0.1, Math.min(0.1, -sv * g));
+			q.vx += ((px - q.x) * 30 - q.vx * 9.4) * dt;
+			q.vy += ((py - q.y) * 30 - q.vy * 9.4) * dt;
+			q.x += q.vx * dt;
+			q.y += q.vy * dt;
+		}
+
+		if (state.abduct >= 0 && state.t - state.abduct > 3.4) state.abduct = -1;
 	}
 	drawFrame();
 	requestAnimationFrame(loop);
@@ -1206,6 +1249,13 @@ window.addEventListener('pointermove', (e) => {
 
 document.addEventListener('pointerout', (e) => {
 	if (!e.relatedTarget) state.ptrOn = false;
+});
+
+window.addEventListener('contextmenu', (e) => {
+	if (e.target instanceof Element && e.target.closest('.panel')) return;
+	e.preventDefault();
+	if (reduceMotion) return;
+	state.abduct = state.t;
 });
 
 window.addEventListener('keydown', (e) => {
